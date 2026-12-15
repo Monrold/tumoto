@@ -52,11 +52,11 @@ export function fecha(iso: string | null | undefined): string {
 }
 
 const CSS = `
-:root{--bg:#18181b;--panel:#232328;--panel2:#2c2c33;--borde:#3a3a42;--txt:#f4f4f5;--suave:#a1a1aa;--acento:#f97316;--acento2:#fb923c;--ok:#22c55e;--err:#ef4444}
+:root{--bg:#0b0b0c;--panel:#161618;--panel2:#202023;--borde:#33333a;--txt:#f4f4f5;--suave:#a1a1aa;--acento:#facc15;--acento2:#fde047;--ok:#22c55e;--err:#ef4444}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acento2)}
-header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:#111114;border-bottom:1px solid var(--borde);flex-wrap:wrap}
+header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:#000;border-bottom:3px solid var(--acento);flex-wrap:wrap}
 header.top .marca{font-weight:700;color:var(--txt);text-decoration:none;font-size:17px}
 header.top .marca span{color:var(--acento)}
 header.top nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
