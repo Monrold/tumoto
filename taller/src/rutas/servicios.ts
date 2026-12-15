@@ -3,6 +3,7 @@ import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
 import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
 import { destinatarios, notificar } from "../push.ts";
+import { sincronizarDrive } from "../drive.ts";
 import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS, type Etapa } from "./detalle.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
@@ -267,6 +268,7 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
   c.espera(avisarMotoNueva(c, id, mecanicoId));
+  c.espera(sincronizarDrive(c.env, 0));
   // Sin JavaScript, las fotos/videos llegan junto con el formulario.
   const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
   const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, null, "recepcion") : null;

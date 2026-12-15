@@ -180,8 +180,9 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
         <a class="marca" href="/" aria-label="Tu Moto Custom · Taller, ir al tablero"><img src="/logo.svg" alt=""><span>Custom · Taller</span></a>
         <nav>
           ${link("/", "Tablero", "tablero")}
+          ${link("/citas", "Citas", "citas")}
           ${link("/clientes", "Clientes", "clientes")}
-          ${u.rol === "admin" ? [link("/mecanicos", "Mecánicos", "mecanicos"), link("/bitacora", "Bitácora", "bitacora")] : ""}
+          ${u.rol === "admin" ? [link("/mecanicos", "Mecánicos", "mecanicos"), link("/bitacora", "Bitácora", "bitacora"), link("/google", "Google", "google")] : ""}
         </nav>
         <div class="yo">
           <a href="/cuenta">${u.nombre}</a>

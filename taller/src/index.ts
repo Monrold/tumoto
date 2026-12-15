@@ -8,6 +8,8 @@ import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rut
 import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
 import { mandarWhatsApp, vistaCliente } from "./rutas/compartir.ts";
 import { apiLlave, apiNotificaciones, apiPrueba, apiQuitar, apiSuscribir, archivoPwa, revisarAtrasos } from "./rutas/avisos.ts";
+import { avisoCitas, callbackGoogle, conectarGoogle, desconectarGoogle, elegirCalendario, paginaCitas, paginaGoogle, sincronizarAhora } from "./rutas/google.ts";
+import { sincronizarDrive } from "./drive.ts";
 import { actualizarServicio, apiEstado, crearServicio, detalleServicio, nuevoServicio, tablero } from "./rutas/servicios.ts";
 
 type Handler = (c: Ctx) => Promise<Response>;
@@ -36,6 +38,13 @@ const rutas: [string, string, Handler][] = [
   ["POST", "/mecanicos/:id", editarMecanico],
   ["GET", "/bitacora", bitacora],
   ["GET", "/cuenta", cuenta],
+  ["GET", "/citas", paginaCitas],
+  ["GET", "/google", paginaGoogle],
+  ["GET", "/google/conectar", conectarGoogle],
+  ["GET", "/google/callback", callbackGoogle],
+  ["POST", "/google/desconectar", desconectarGoogle],
+  ["POST", "/google/calendario", elegirCalendario],
+  ["POST", "/google/sincronizar", sincronizarAhora],
   ["GET", "/api/push/llave", apiLlave],
   ["POST", "/api/push/suscribir", apiSuscribir],
   ["POST", "/api/push/quitar", apiQuitar],
@@ -100,8 +109,14 @@ export default {
     return r.h({ env, req, url, usuario, params: r.params, espera: (p) => ejecucion.waitUntil(p.catch((e) => console.error(e))) });
   },
 
-  /** Cron (ver wrangler.toml): avisos de entregas atrasadas. */
-  async scheduled(_evento: ScheduledController, env: Env, ejecucion: ExecutionContext): Promise<void> {
-    ejecucion.waitUntil(revisarAtrasos(env));
+  /** Crons (ver wrangler.toml). Las horas están en UTC; México es UTC-6. */
+  async scheduled(evento: ScheduledController, env: Env, ejecucion: ExecutionContext): Promise<void> {
+    const tarea = async () => {
+      if (evento.cron === "45 14 * * 1-6") return avisoCitas(env, "manana"); // 8:45 a.m.
+      if (evento.cron === "0 19 * * 1-6" || evento.cron === "0 0 * * 2-7") return avisoCitas(env, "tarde"); // 1 y 6 p.m.
+      await revisarAtrasos(env);
+      await sincronizarDrive(env);
+    };
+    ejecucion.waitUntil(tarea().catch((e) => console.error(e)));
   },
 } satisfies ExportedHandler<Env>;

@@ -24,7 +24,12 @@ bucket_name = "tumoto-taller-archivos"
 
 # Secretos (NO van en este archivo, el repo es público):
 #   npx wrangler secret put SETUP_KEY   -> clave de un solo uso para crear la cuenta de admin en /setup
+#   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET -> cliente OAuth de Google (Calendar y Drive), ver README
 
-# Cada 15 minutos revisa entregas prometidas que ya van tarde y avisa al celular.
+# Crons (hora UTC; México = UTC-6):
+#   */15 * * * *   entregas atrasadas + copias pendientes a Google Drive
+#   45 14 * * 1-6  8:45 a.m. lun-sáb: resumen de citas del día (Google Calendar)
+#   0 19 * * 1-6   1:00 p.m. lun-sáb: citas que ya pasaron y no se registraron
+#   0 0 * * 2-7    6:00 p.m. lun-sáb: lo mismo, al cierre
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "45 14 * * 1-6", "0 19 * * 1-6", "0 0 * * 2-7"]
