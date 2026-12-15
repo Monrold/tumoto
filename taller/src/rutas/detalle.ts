@@ -1,6 +1,7 @@
 import { fecha } from "../html.ts";
 import type { Env } from "../types.ts";
 import { hojaDeServicio } from "../pdf.ts";
+import { sincronizarDrive } from "../drive.ts";
 import { lista, refacciones } from "../formato.ts";
 import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
 import { nombreMoto } from "./clientes.ts";
@@ -39,6 +40,7 @@ export async function guardarArchivos(c: Ctx, s: { id: number; cliente_id: numbe
   if (fotos || videos) {
     await c.env.DB.prepare("UPDATE servicios SET actualizado = datetime('now') WHERE id = ?").bind(s.id).run();
     await registrar(c.env, c.usuario, `subió ${cuantos(fotos, videos)} de ${ETAPAS[etapa]}`, { servicio_id: s.id, cliente_id: s.cliente_id, detalle: nota });
+    c.espera(sincronizarDrive(c.env, 3));
   }
   return { fotos, videos, rechazadas };
 }
@@ -197,6 +199,7 @@ export async function generarHoja(c: Ctx): Promise<Response> {
   const r = await c.env.DB.prepare("INSERT INTO documentos (servicio_id, usuario_id, tipo, nombre, r2_key) VALUES (?, ?, 'hoja_servicio', ?, ?)")
     .bind(id, c.usuario.id, nombre, key).run();
   await registrar(c.env, c.usuario, "generó la hoja de servicio (PDF)", { servicio_id: id, cliente_id: s.cliente_id });
+  c.espera(sincronizarDrive(c.env));
   return redirigir(`/documentos/${r.meta.last_row_id}`);
 }
 

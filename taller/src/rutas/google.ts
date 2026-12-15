@@ -1,0 +1,221 @@
+import { ahoraLocal, aviso, fechaLocal, horaLocal, html, pagina } from "../html.ts";
+import { sincronizarDrive } from "../drive.ts";
+import { calendarios, canjearCodigo, eventosDelDia, googleConfigurado, guardarConfig, leerConfig, urlAutorizacion, urlCarpeta, type ConexionGoogle, type Evento } from "../google.ts";
+import { destinatarios, notificar } from "../push.ts";
+import type { Env } from "../types.ts";
+import { conMensaje, formulario, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
+
+const COOKIE_ESTADO = "g_estado";
+
+/** GET /google — conexión con Google (solo admin). */
+export async function paginaGoogle(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  const conexion = await leerConfig<ConexionGoogle>(c.env, "google");
+  const raiz = await leerConfig<string>(c.env, "drive_raiz");
+  const calActual = (await leerConfig<string>(c.env, "calendario")) ?? "primary";
+  let cals: { id: string; summary: string; primary?: boolean }[] = [];
+  let errorCal = "";
+  if (conexion) {
+    try {
+      cals = await calendarios(c.env);
+    } catch (e) {
+      errorCal = String(e instanceof Error ? e.message : e);
+    }
+  }
+  const pend = await c.env.DB.prepare("SELECT (SELECT COUNT(*) FROM fotos WHERE drive_file_id IS NULL) + (SELECT COUNT(*) FROM documentos WHERE drive_file_id IS NULL) AS n").first<{ n: number }>();
+  return pagina({
+    titulo: "Google",
+    usuario: c.usuario,
+    activo: "google",
+    cuerpo: html`<h1>Conexión con Google</h1>
+      ${aviso(c.url.searchParams.get("err"))}${aviso(c.url.searchParams.get("ok"), true)}
+      <div class="panel" style="max-width:640px">
+        ${!googleConfigurado(c.env)
+          ? html`<p>Falta guardar en Cloudflare los secretos <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> (Workers y Pages → tumoto-taller → Configuración → Variables y secretos).</p>`
+          : conexion
+            ? html`<p>✅ Conectado${conexion.correo ? html` con <strong>${conexion.correo}</strong>` : ""} desde el ${fechaLocal(conexion.conectado.slice(0, 10), false)}.</p>
+              <form method="post" action="/google/desconectar" class="acciones" onsubmit="return confirm('¿Desconectar Google? Ya no se copiarán archivos a Drive ni se revisará el Calendar.')">
+                <a class="btn sec" href="/google/conectar">Volver a conectar</a><button class="peligro">Desconectar</button>
+              </form>`
+            : html`<p>Conecta la cuenta de Google del taller para revisar las citas del Calendar y guardar copias en Drive.</p>
+              <p class="suave" style="font-size:13px">Google te dirá que la app "no está verificada": es normal porque es tuya. Toca <strong>Configuración avanzada → Ir a Taller Tu Moto</strong> y acepta.</p>
+              <div class="acciones"><a class="btn" href="/google/conectar">Conectar Google</a></div>`}
+      </div>
+      ${conexion ? html`
+      <div class="panel" style="max-width:640px">
+        <h2 style="margin-top:0">📅 Calendario de citas</h2>
+        ${errorCal ? html`<p class="suave">No se pudo leer la lista de calendarios: ${errorCal}</p>` : html`
+        <form method="post" action="/google/calendario" class="acciones">
+          <select name="calendario" aria-label="Calendario de citas" style="max-width:380px">
+            ${cals.map((k) => html`<option value="${k.primary ? "primary" : k.id}" ${(k.primary ? "primary" : k.id) === calActual ? "selected" : ""}>${k.summary}${k.primary ? " (principal)" : ""}</option>`)}
+          </select>
+          <button class="sec">Usar este</button>
+        </form>`}
+        <p class="suave" style="font-size:13px">Las citas de ese calendario se comparan con las motos que entran. Míralas en <a href="/citas">Citas de hoy</a>.</p>
+      </div>
+      <div class="panel" style="max-width:640px">
+        <h2 style="margin-top:0">📁 Google Drive</h2>
+        <p>${raiz ? html`Carpeta: <a href="${urlCarpeta(raiz)}" target="_blank" rel="noopener">Tu Moto Taller · Clientes</a>. ` : "La carpeta se crea en la primera sincronización. "}Cada cliente tiene su carpeta y cada servicio una subcarpeta con fotos, videos y hojas de servicio.</p>
+        <p class="suave">Archivos pendientes de copiar: ${pend?.n ?? 0}. Se copian solos cada 15 minutos.</p>
+        <form method="post" action="/google/sincronizar" class="acciones"><button class="sec">Sincronizar ahora</button></form>
+      </div>` : ""}`,
+  });
+}
+
+export async function conectarGoogle(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  if (!googleConfigurado(c.env)) return redirigir(conMensaje("/google", "Primero guarda GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Cloudflare.", "err"));
+  const estado = crypto.randomUUID();
+  return redirigir(urlAutorizacion(c.env, c.url.origin, estado), {
+    "Set-Cookie": `${COOKIE_ESTADO}=${estado}; Path=/google; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+  });
+}
+
+export async function callbackGoogle(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  const p = c.url.searchParams;
+  const cookie = (c.req.headers.get("Cookie") ?? "").match(new RegExp(`${COOKIE_ESTADO}=([^;]+)`))?.[1];
+  const borrar = { "Set-Cookie": `${COOKIE_ESTADO}=; Path=/google; Max-Age=0` };
+  if (p.get("error")) return redirigir(conMensaje("/google", "No se dio el permiso en Google.", "err"), borrar);
+  if (!cookie || cookie !== p.get("state") || !p.get("code")) return redirigir(conMensaje("/google", "La conexión expiró. Vuelve a intentarlo.", "err"), borrar);
+  try {
+    const cx = await canjearCodigo(c.env, c.url.origin, p.get("code")!);
+    await registrar(c.env, c.usuario, "conectó Google (Calendar y Drive)", { detalle: cx.correo });
+    c.espera(sincronizarDrive(c.env));
+    return redirigir(conMensaje("/google", "Google conectado. La carpeta de Drive se está creando."), borrar);
+  } catch (e) {
+    return redirigir(conMensaje("/google", `No se pudo conectar: ${e instanceof Error ? e.message : e}`, "err"), borrar);
+  }
+}
+
+export async function desconectarGoogle(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  await c.env.DB.prepare("DELETE FROM config WHERE clave = 'google'").run();
+  await registrar(c.env, c.usuario, "desconectó Google");
+  return redirigir(conMensaje("/google", "Google desconectado."));
+}
+
+export async function elegirCalendario(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  const f = await formulario(c.req);
+  if (f.calendario) await guardarConfig(c.env, "calendario", f.calendario);
+  return redirigir(conMensaje("/google", "Calendario guardado."));
+}
+
+export async function sincronizarAhora(c: Ctx): Promise<Response> {
+  if (c.usuario.rol !== "admin") return prohibido();
+  try {
+    const r = await sincronizarDrive(c.env, 8);
+    return redirigir(conMensaje("/google", `Listo: ${r.carpetas} carpeta(s) y ${r.archivos} archivo(s) copiados. Pendientes: ${r.pendientes}.`));
+  } catch (e) {
+    return redirigir(conMensaje("/google", `No se pudo sincronizar: ${e instanceof Error ? e.message : e}`, "err"));
+  }
+}
+
+// ---------- Citas del Calendar contra motos que entran ----------
+
+const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+export interface Cita { evento: Evento; hora: string; titulo: string; servicio: { id: number; cliente: string } | null }
+
+/** Compara las citas del día con los servicios que entraron ese día (por teléfono o por nombre). */
+export async function citasDelDia(env: Env, dia: string): Promise<Cita[]> {
+  const eventos = await eventosDelDia(env, dia);
+  const { results: servicios } = await env.DB.prepare(
+    `SELECT s.id, cl.nombre AS cliente, cl.telefono, cl.telefono2 FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id
+     WHERE substr(coalesce(s.entrada, ''), 1, 10) = ?`,
+  ).bind(dia).all<{ id: number; cliente: string; telefono: string | null; telefono2: string | null }>();
+  return emparejar(eventos, servicios);
+}
+
+type ServicioDia = { id: number; cliente: string; telefono: string | null; telefono2: string | null };
+
+/** Empareja cada cita con una moto que entró ese día: por teléfono (10 dígitos) o por nombre y apellido. */
+export function emparejar(eventos: Evento[], servicios: ServicioDia[]): Cita[] {
+  return eventos.map((e) => {
+    const texto = normalizar([e.summary, e.description, e.location].filter(Boolean).join(" "));
+    const digitos = texto.replace(/\D/g, " ");
+    const s = servicios.find((sv) => {
+      const tels = [sv.telefono, sv.telefono2].map((t) => (t ?? "").replace(/\D/g, "").slice(-10)).filter((t) => t.length === 10);
+      if (tels.some((t) => digitos.replace(/\s/g, "").includes(t))) return true;
+      const partes = normalizar(sv.cliente).split(/\s+/).filter((x) => x.length > 2);
+      return partes.length > 0 && partes.slice(0, 2).every((x) => new RegExp(`\\b${x}\\b`).test(texto));
+    });
+    const hora = e.start.dateTime ? e.start.dateTime.slice(11, 16) : "";
+    return { evento: e, hora, titulo: e.summary ?? "(sin título)", servicio: s ? { id: s.id, cliente: s.cliente } : null };
+  });
+}
+
+/** GET /citas?dia=AAAA-MM-DD */
+export async function paginaCitas(c: Ctx): Promise<Response> {
+  const hoy = ahoraLocal().slice(0, 10);
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(c.url.searchParams.get("dia") ?? "") ? c.url.searchParams.get("dia")! : hoy;
+  const conexion = await leerConfig<ConexionGoogle>(c.env, "google");
+  let citas: Cita[] = [];
+  let error = "";
+  if (conexion) {
+    try {
+      citas = await citasDelDia(c.env, dia);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+  const mover = (n: number) => {
+    const d = new Date(`${dia}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const ahora = ahoraLocal().slice(11, 16);
+  const faltan = citas.filter((x) => !x.servicio);
+  return pagina({
+    titulo: "Citas",
+    usuario: c.usuario,
+    activo: "citas",
+    cuerpo: html`<h1>Citas del ${fechaLocal(dia, false)}${dia === hoy ? " (hoy)" : ""}</h1>
+      <div class="acciones" style="margin-top:0"><a class="btn sec" href="/citas?dia=${mover(-1)}">← Día anterior</a>${dia !== hoy ? html`<a class="btn sec" href="/citas">Hoy</a>` : ""}<a class="btn sec" href="/citas?dia=${mover(1)}">Día siguiente →</a></div>
+      ${!conexion ? html`<div class="panel"><p>Para ver las citas hay que conectar Google${c.usuario.rol === "admin" ? html`: <a href="/google">Conectar Google</a>` : " (lo hace un admin)"}.</p></div>` : ""}
+      ${error ? html`<div class="panel"><p>No se pudo leer el Calendar: ${error}</p></div>` : ""}
+      ${conexion && !error ? html`
+      <p class="suave">${citas.length} cita(s) en el Calendar · ${citas.length - faltan.length} ya registrada(s) en la app · ${faltan.length} sin registrar.</p>
+      <div class="panel tabla"><table><tbody>
+        ${citas.length === 0 ? html`<tr><td class="suave">No hay citas en el Calendar para este día.</td></tr>` : ""}
+        ${citas.map((x) => html`<tr>
+          <td style="white-space:nowrap">${x.hora ? horaLocal(x.hora) : "Todo el día"}</td>
+          <td>${x.titulo}${x.evento.description ? html`<div class="suave" style="font-size:13px;white-space:pre-wrap">${x.evento.description.slice(0, 200)}</div>` : ""}</td>
+          <td style="white-space:nowrap">${x.servicio
+            ? html`<a href="/servicios/${x.servicio.id}">✅ Ya llegó (#${x.servicio.id})</a>`
+            : html`<span class="${dia < hoy || (dia === hoy && x.hora && x.hora < ahora) ? "tarde" : "suave"}">${dia < hoy || (dia === hoy && x.hora && x.hora < ahora) ? "⚠️ No se registró" : "Pendiente"}</span>
+              <a class="btn sec" style="margin-left:6px;padding:4px 8px;font-size:13px" href="/servicios/nuevo?q=${encodeURIComponent((x.titulo.split(/[-–(]/).pop() ?? "").trim())}">Recibir moto</a>`}</td>
+        </tr>`)}
+      </tbody></table></div>
+      <p class="suave" style="font-size:13px">Una cita cuenta como registrada si entró una moto ese día cuyo cliente coincide por teléfono o por nombre con la cita.</p>` : ""}`,
+  });
+}
+
+/**
+ * Avisos de citas (cron): 8:45 a.m. resumen del día; 1:00 p.m. y 6:00 p.m. citas cuya hora ya pasó
+ * y que no se han registrado en la app. Solo a los admins.
+ */
+export async function avisoCitas(env: Env, momento: "manana" | "tarde"): Promise<void> {
+  if (!(await leerConfig<ConexionGoogle>(env, "google"))) return;
+  const hoy = ahoraLocal().slice(0, 10);
+  const ahora = ahoraLocal().slice(11, 16);
+  const citas = await citasDelDia(env, hoy);
+  const para = await destinatarios(env, { soloAdmins: true });
+  if (momento === "manana") {
+    if (!citas.length) return;
+    await notificar(env, para, {
+      titulo: `📅 Hoy hay ${citas.length} cita${citas.length === 1 ? "" : "s"}`,
+      cuerpo: citas.slice(0, 6).map((x) => `${x.hora ? horaLocal(x.hora) : "—"} ${x.titulo}`).join("\n"),
+      url: "/citas",
+    });
+    return;
+  }
+  const faltan = citas.filter((x) => !x.servicio && x.hora && x.hora < ahora);
+  if (!faltan.length) return;
+  await notificar(env, para, {
+    titulo: `⚠️ ${faltan.length} cita${faltan.length === 1 ? "" : "s"} de hoy sin registrar en la app`,
+    cuerpo: faltan.slice(0, 6).map((x) => `${horaLocal(x.hora)} ${x.titulo}`).join("\n") + "\n¿Llegaron? Regístralas o márcalas en el Calendar.",
+    url: "/citas",
+  });
+}

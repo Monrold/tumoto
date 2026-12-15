@@ -4,6 +4,9 @@ export interface Env {
   ARCHIVOS: R2Bucket;
   /** Clave de un solo uso para crear la primera cuenta de admin en /setup. */
   SETUP_KEY?: string;
+  /** Conexión con Google (Calendar y Drive). Se guardan como secretos en Cloudflare. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 export type Rol = "admin" | "mecanico";

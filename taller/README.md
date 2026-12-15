@@ -58,6 +58,21 @@ El PDF se genera desde el detalle del servicio, se guarda en R2 y queda listado 
   - Una entrega prometida ya va tarde (a los admins y al mecánico). Esto lo revisa un cron cada 15 minutos (`[triggers]` en `wrangler.toml`).
 - **Llaves VAPID:** las genera la app sola la primera vez y las guarda en la tabla `config`. No hay que configurar secretos.
 
+## Conexión con Google (Calendar y Drive)
+
+1. Crea un cliente OAuth en Google Cloud con la cuenta de Gmail del taller:
+   - Habilita **Google Calendar API** y **Google Drive API**.
+   - En *Google Auth Platform* elige público **Externo** y luego **Publicar app**. Si se queda en modo de prueba, el permiso vence cada 7 días.
+   - En *Clientes*, crea uno de tipo **Aplicación web**, con el URI de redireccionamiento `https://<tu-app>.workers.dev/google/callback`.
+2. En Cloudflare (Workers y Pages → tumoto-taller → Configuración → Variables y secretos) agrega dos **secretos**: `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET`.
+3. En la app, entra como admin a **Google → Conectar Google** y acepta. Google dirá que la app "no está verificada": toca *Configuración avanzada → Ir a…*.
+
+Qué hace la conexión:
+- **Drive:** crea la carpeta `Tu Moto Taller · Clientes`, una carpeta por cliente y una subcarpeta por servicio. Copia ahí fotos, videos y hojas de servicio, al momento y con reintento cada 15 minutos. Solo usa el permiso `drive.file`, así que solo ve lo que la app crea.
+- **Calendar:** solo lectura. En **Citas** se comparan las citas del día con las motos que entraron, por teléfono o por nombre. Los admins reciben avisos:
+  - 8:45 a.m.: resumen de las citas del día.
+  - 1:00 y 6:00 p.m.: citas que ya pasaron y no se registraron.
+
 ## Roles
 
 - **Admin:** todo lo del mecánico, más dar de alta, desactivar y cambiar contraseña a mecánicos, y ver la bitácora completa.

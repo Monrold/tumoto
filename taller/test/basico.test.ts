@@ -43,3 +43,16 @@ test("fechas y horas locales", async () => {
   assert.equal(horaLocal("00:10"), "12:10 a.m.");
   assert.match(ahoraLocal(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
 });
+
+test("citas del Calendar contra motos que entraron", async () => {
+  const { emparejar } = await import("../src/rutas/google.ts");
+  const ev = (summary: string, description = "", h = "10:00") => ({ id: summary, summary, description, start: { dateTime: `2026-12-16T${h}:00-06:00` } });
+  const r = emparejar(
+    [ev("Servicio completo - Fabian (Hunk 160r)", "Cliente: Fabian (5951614939)"), ev("Revisión CF250 - Meigan Merino"), ev("Afinación - Jorge Muñoz", "", "09:00")],
+    [{ id: 7, cliente: "Fabián Ruiz", telefono: "595 161 4939", telefono2: null }, { id: 8, cliente: "Jorge Munoz", telefono: null, telefono2: null }],
+  );
+  assert.equal(r[0].servicio?.id, 7); // por teléfono
+  assert.equal(r[1].servicio, null); // no llegó
+  assert.equal(r[2].servicio?.id, 8); // por nombre, sin acentos
+  assert.equal(r[2].hora, "09:00");
+});
