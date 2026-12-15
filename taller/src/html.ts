@@ -103,6 +103,10 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta .t3{font-size:12px;color:var(--suave);margin-top:6px;display:flex;justify-content:space-between;gap:6px}
 .tarjeta.arrastrando{opacity:.4}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
+.subir-archivos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.subir-archivos input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.subir-archivos input[type=file]:focus-visible+label{outline:2px solid var(--acento2);outline-offset:2px}
+.subir-archivos label{margin:0;cursor:pointer;color:var(--txt);font-size:15px}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:16px}
 .galeria figure{margin:0}
 .galeria img,.galeria video{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;border:1px solid var(--borde);display:block}

@@ -2,7 +2,7 @@ import { aviso, fecha, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
 import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
-import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS } from "./detalle.ts";
+import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS, type Etapa } from "./detalle.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
 interface TarjetaFila {
@@ -122,8 +122,8 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     </div>
     <h2>Estado de la moto</h2>
     ${camposEstado()}
-    <label for="fotos-recepcion">Fotos y videos de cómo llega la moto</label>
-    <input id="fotos-recepcion" name="fotos" type="file" accept="image/*,video/*" multiple>
+    <label style="margin-bottom:6px">Fotos y videos de cómo llega la moto</label>
+    ${botonArchivos("fotos-recepcion", false)}
     <p class="suave" style="font-size:13px;margin:4px 0 0">Puedes elegir varios. Videos de hasta 1 minuto aprox. (95 MB).</p>
     <details class="grupo"><summary style="cursor:pointer"><strong>Refacciones</strong> <span class="suave">(opcional: si ya se saben desde ahora; el importe se puede llenar después)</span></summary>
       ${camposRefacciones([])}
@@ -249,12 +249,47 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
   // Sin JavaScript, las fotos/videos llegan junto con el formulario.
   const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
-  const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, NOTA_RECEPCION) : null;
+  const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, null, "recepcion") : null;
   if (subidos?.rechazadas.length) return ir(conMensaje(`/servicios/${id}`, "Moto recibida. " + MSG_RECHAZADOS(subidos.rechazadas.length), "err"), id);
   return ir(conMensaje(`/servicios/${id}`, "Moto recibida. Ya aparece en el tablero."), id);
 }
 
-const NOTA_RECEPCION = "Al recibir la moto";
+/** Botón "Subir fotos o videos" en lugar del "Choose files" del navegador. */
+function botonArchivos(id: string, requerido: boolean) {
+  return html`<div class="subir-archivos">
+      <input id="${id}" name="fotos" type="file" accept="image/*,video/*" multiple ${requerido ? "required" : ""}>
+      <label for="${id}" class="btn sec">📷 Subir fotos o videos</label>
+      <span class="suave elegidos">Ningún archivo elegido</span>
+    </div>`;
+}
+
+type Archivo = { id: number; nota: string | null; tipo: string; creado: string; usuario_id: number; quien: string | null; etapa: Etapa };
+
+function seccionArchivos(servicio: number, etapa: Etapa, titulo: string, ayuda: string, lista: Archivo[], puedeBorrar: (autor: number) => boolean) {
+  const id = `fotos-${etapa}`;
+  return html`<h2 id="${id}">${titulo}</h2>
+      <div class="panel">
+        <form method="post" action="/servicios/${servicio}/fotos" enctype="multipart/form-data" class="form-archivos" data-volver="/servicios/${servicio}" data-ancla="${id}">
+          <input type="hidden" name="etapa" value="${etapa}">
+          <p class="suave" style="margin:0 0 10px">${ayuda}</p>
+          ${botonArchivos(`archivos-${etapa}`, true)}
+          <label for="nota-${etapa}">Nota (opcional)</label>
+          <input id="nota-${etapa}" name="nota" placeholder="${etapa === "recepcion" ? "Golpe en el tanque, rayón en la salpicadera…" : "Cambio de aceite, pieza nueva instalada…"}">
+          <div class="acciones"><button type="submit">Guardar</button><span class="suave" role="status"></span></div>
+        </form>
+        <div class="galeria">
+          ${lista.length === 0 ? html`<p class="suave">Aún no hay fotos ni videos.</p>` : ""}
+          ${lista.map((f) => html`<figure>
+            ${esVideo(f.tipo)
+              ? html`<video src="/fotos/${f.id}" controls preload="metadata" playsinline></video>`
+              : html`<a href="/fotos/${f.id}" target="_blank"><img src="/fotos/${f.id}" alt="${f.nota ?? `Foto del servicio #${servicio}`}" loading="lazy"></a>`}
+            <figcaption>${f.nota ? html`${f.nota}<br>` : ""}<span class="suave">${f.quien ?? "—"} · ${fecha(f.creado)}</span>
+              ${puedeBorrar(f.usuario_id) ? html`<form method="post" action="/fotos/${f.id}/borrar" style="display:inline" onsubmit="return confirm('¿Borrar este archivo?')"><button class="sec" style="padding:2px 7px;font-size:12px;margin-left:4px">Borrar</button></form>` : ""}
+            </figcaption>
+          </figure>`)}
+        </div>
+      </div>`;
+}
 
 interface ServicioDetalle {
   id: number; cliente_id: number; moto_id: number; motivo: string; estado: Estado; mecanico_id: number | null; km: string | null;
@@ -288,8 +323,8 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
       "SELECT o.id, o.texto, o.creado, o.usuario_id, u.nombre AS quien FROM observaciones o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.servicio_id = ? ORDER BY o.id DESC",
     ).bind(id).all<{ id: number; texto: string; creado: string; usuario_id: number; quien: string | null }>(),
     c.env.DB.prepare(
-      "SELECT f.id, f.nota, f.tipo, f.creado, f.usuario_id, u.nombre AS quien FROM fotos f LEFT JOIN usuarios u ON u.id = f.usuario_id WHERE f.servicio_id = ? ORDER BY f.id DESC",
-    ).bind(id).all<{ id: number; nota: string | null; tipo: string; creado: string; usuario_id: number; quien: string | null }>(),
+      "SELECT f.id, f.nota, f.tipo, f.creado, f.usuario_id, f.etapa, u.nombre AS quien FROM fotos f LEFT JOIN usuarios u ON u.id = f.usuario_id WHERE f.servicio_id = ? ORDER BY f.id DESC",
+    ).bind(id).all<Archivo>(),
     c.env.DB.prepare(
       "SELECT d.id, d.nombre, d.creado, u.nombre AS quien FROM documentos d LEFT JOIN usuarios u ON u.id = d.usuario_id WHERE d.servicio_id = ? ORDER BY d.id DESC",
     ).bind(id).all<{ id: number; nombre: string; creado: string; quien: string | null }>(),
@@ -372,29 +407,8 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
         </div>`)}
       </div>
 
-      <h2 id="fotos">Fotos y videos de la moto</h2>
-      <div class="panel">
-        <form method="post" action="/servicios/${s.id}/fotos" enctype="multipart/form-data" id="form-fotos" data-volver="/servicios/${s.id}">
-          <div class="fila">
-            <div><label for="archivos" style="margin-top:0">Fotos o videos (puedes elegir varios)</label>
-              <input id="archivos" name="fotos" type="file" accept="image/*,video/*" multiple required></div>
-            <div><label for="nota" style="margin-top:0">Nota (opcional)</label>
-              <input id="nota" name="nota" placeholder="Antes de la reparación, pieza dañada…"></div>
-          </div>
-          <div class="acciones"><button type="submit" id="btn-fotos">Subir</button><span class="suave" id="estado-fotos" role="status"></span></div>
-        </form>
-        <div class="galeria">
-          ${fotos.results.length === 0 ? html`<p class="suave">Aún no hay fotos ni videos.</p>` : ""}
-          ${fotos.results.map((f) => html`<figure>
-            ${esVideo(f.tipo)
-              ? html`<video src="/fotos/${f.id}" controls preload="metadata" playsinline></video>`
-              : html`<a href="/fotos/${f.id}" target="_blank"><img src="/fotos/${f.id}" alt="${f.nota ?? `Foto del servicio #${s.id}`}" loading="lazy"></a>`}
-            <figcaption>${f.nota ? html`${f.nota}<br>` : ""}<span class="suave">${f.quien ?? "—"} · ${fecha(f.creado)}</span>
-              ${puedeBorrar(f.usuario_id) ? html`<form method="post" action="/fotos/${f.id}/borrar" style="display:inline" onsubmit="return confirm('¿Borrar este archivo?')"><button class="sec" style="padding:2px 7px;font-size:12px;margin-left:4px">Borrar</button></form>` : ""}
-            </figcaption>
-          </figure>`)}
-        </div>
-      </div>
+      ${seccionArchivos(s.id, "recepcion", "Fotos y videos: cómo llegó la moto", "Estado de la moto al recibirla.", fotos.results.filter((f) => f.etapa === "recepcion"), puedeBorrar)}
+      ${seccionArchivos(s.id, "servicio", "Fotos y videos del servicio realizado", "El trabajo que se le hizo: antes y después, piezas cambiadas, prueba de manejo…", fotos.results.filter((f) => f.etapa !== "recepcion"), puedeBorrar)}
       <script>${raw(JS_ARCHIVOS)}</script>
 
       <h2>Historial</h2>
@@ -424,7 +438,7 @@ const JS_ARCHIVOS = `
   }
   function nombre(file, b){ return (file.name || 'archivo').replace(/\\.[^.]+$/, '') + (b !== file && b.type === 'image/jpeg' ? '.jpg' : (file.name.match(/\\.[^.]+$/) || [''])[0]); }
   // Sube los archivos uno por uno; regresa cuántos fallaron.
-  function subirTodos(url, files, nota, estado){
+  function subirTodos(url, files, nota, etapa, estado){
     var fallas = 0, i = 0;
     function siguiente(){
       if (i >= files.length) return Promise.resolve(fallas);
@@ -432,7 +446,7 @@ const JS_ARCHIVOS = `
       if (file.type.indexOf('video/') === 0 && file.size > MAX_VIDEO) { fallas++; return siguiente(); }
       estado.textContent = 'Subiendo ' + (file.type.indexOf('video/') === 0 ? 'video' : 'foto') + ' ' + i + ' de ' + files.length + '…';
       return reducir(file).then(function(b){
-        var fd = new FormData(); fd.append('fotos', b, nombre(file, b)); fd.append('nota', nota || '');
+        var fd = new FormData(); fd.append('fotos', b, nombre(file, b)); fd.append('nota', nota || ''); fd.append('etapa', etapa);
         return fetch(url, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
       }).then(function(r){ return r.ok ? r.json() : { ok: false }; })
         .then(function(d){ if (!d.ok) fallas++; }, function(){ fallas++; })
@@ -440,24 +454,33 @@ const JS_ARCHIVOS = `
     }
     return siguiente();
   }
-  function aviso(url, fallas, okTexto){
+  function aviso(url, fallas, okTexto, ancla){
     var u = new URL(url, location.href);
     if (fallas) u.searchParams.set('err', 'No se pudieron subir ' + fallas + ' archivo(s). Los videos deben durar 1 minuto aprox. (máximo 95 MB). Revisa tu conexión y vuelve a intentar.');
     else if (okTexto) u.searchParams.set('ok', okTexto);
-    u.hash = 'fotos';
+    u.hash = ancla || '';
     location.assign(u.toString());
   }
 
-  // Galería del detalle
-  var galeria = document.getElementById('form-fotos');
-  if (galeria) galeria.addEventListener('submit', function(e){
-    var files = Array.prototype.slice.call(galeria.querySelector('input[type=file]').files);
-    if (!files.length) return;
-    e.preventDefault();
-    var btn = galeria.querySelector('button[type=submit]'), estado = document.getElementById('estado-fotos');
-    btn.disabled = true;
-    subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, estado)
-      .then(function(f){ aviso(galeria.dataset.volver, f, (files.length - f) + ' archivo(s) guardado(s).'); });
+  // Texto del botón de archivos
+  Array.prototype.forEach.call(document.querySelectorAll('.subir-archivos input[type=file]'), function(inp){
+    inp.addEventListener('change', function(){
+      var n = inp.files.length, t = inp.parentNode.querySelector('.elegidos');
+      t.textContent = n ? n + (n === 1 ? ' archivo elegido' : ' archivos elegidos') : 'Ningún archivo elegido';
+    });
+  });
+
+  // Galerías del detalle (cómo llegó / servicio realizado)
+  Array.prototype.forEach.call(document.querySelectorAll('form.form-archivos'), function(galeria){
+    galeria.addEventListener('submit', function(e){
+      var files = Array.prototype.slice.call(galeria.querySelector('input[type=file]').files);
+      if (!files.length) return;
+      e.preventDefault();
+      var btn = galeria.querySelector('button[type=submit]'), estado = galeria.querySelector('[role=status]');
+      btn.disabled = true;
+      subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, galeria.querySelector('[name=etapa]').value, estado)
+        .then(function(f){ aviso(galeria.dataset.volver, f, (files.length - f) + ' archivo(s) guardado(s).', galeria.dataset.ancla); });
+    });
   });
 
   // Recibir moto: primero se crea el servicio y luego se suben fotos y videos
@@ -474,8 +497,8 @@ const JS_ARCHIVOS = `
       .then(function(r){ if (!r.ok) throw new Error(); return r.json(); })
       .then(function(d){
         if (!d.id) { location.assign(d.ir); return; }
-        return subirTodos('/servicios/' + d.id + '/fotos', files, ${JSON.stringify(NOTA_RECEPCION)}, estado)
-          .then(function(f){ aviso(d.ir, f); });
+        return subirTodos('/servicios/' + d.id + '/fotos', files, '', 'recepcion', estado)
+          .then(function(f){ aviso(d.ir, f, null, 'fotos-recepcion'); });
       })
       .catch(function(){ btn.disabled = false; estado.textContent = 'No se pudo guardar. Revisa tu conexión y vuelve a intentar.'; });
   });
