@@ -38,6 +38,34 @@ function valor(v: unknown): string {
   return esc(v);
 }
 
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/** Ahora en hora de México, como lo pide un <input type="datetime-local">. */
+export function ahoraLocal(): string {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+/** "2026-12-15T09:30" -> "15-dic, 9:30 a.m." (ya viene en hora de México). Sin hora -> "15-dic". */
+export function fechaLocal(v: string | null | undefined, conHora = true): string {
+  const m = (v ?? "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return v ?? "";
+  const dia = `${Number(m[3])}-${MESES[Number(m[2]) - 1]}`;
+  if (!conHora || m[4] === undefined) return dia;
+  return `${dia}, ${horaLocal(`${m[4]}:${m[5]}`)}`;
+}
+
+/** "17:00" -> "5:00 p.m." */
+export function horaLocal(v: string | null | undefined): string {
+  const m = (v ?? "").match(/^(\d{2}):(\d{2})/);
+  if (!m) return v ?? "";
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "a.m." : "p.m."}`;
+}
+
 export function fecha(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
@@ -101,6 +129,7 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta .t1{font-weight:600}
 .tarjeta .t2{font-size:13px;color:var(--suave);margin-top:2px}
 .tarjeta .t3{font-size:12px;color:var(--suave);margin-top:6px;display:flex;justify-content:space-between;gap:6px}
+.tarjeta .tarde{color:var(--err);font-weight:600}
 .tarjeta.arrastrando{opacity:.4}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
 .subir-archivos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}

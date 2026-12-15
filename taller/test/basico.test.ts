@@ -34,3 +34,12 @@ test("número de WhatsApp y mensaje al cliente", async () => {
   assert.match(m, /Italika FT150/);
   assert.match(m, /quedó lista/);
 });
+
+test("fechas y horas locales", async () => {
+  const { fechaLocal, horaLocal, ahoraLocal } = await import("../src/html.ts");
+  assert.equal(fechaLocal("2026-12-15T09:05"), "15-dic, 9:05 a.m.");
+  assert.equal(fechaLocal("2026-12-15", false), "15-dic");
+  assert.equal(horaLocal("17:30"), "5:30 p.m.");
+  assert.equal(horaLocal("00:10"), "12:10 a.m.");
+  assert.match(ahoraLocal(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+});

@@ -160,7 +160,7 @@ export async function generarHoja(c: Ctx): Promise<Response> {
     v ? new Date(v.replace(" ", "T") + "Z").toLocaleDateString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", year: "numeric" }) : "";
   const pdf = await hojaDeServicio({
     folio: s.id,
-    fecha: fechaCorta(s.creado),
+    fecha: s.entrada ? s.entrada.slice(0, 10).split("-").reverse().join("/") : fechaCorta(s.creado),
     tipos: lista(s.tipo),
     cliente: s.cliente ?? "",
     email: s.email,
