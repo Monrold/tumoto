@@ -1,6 +1,7 @@
 import { aviso, fecha, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
+import { camposRecepcion, camposRefacciones, camposRepuve, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
 interface TarjetaFila {
@@ -106,7 +107,8 @@ async function mecanicosActivos(c: Ctx) {
 }
 
 function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number) {
-  return html`<label for="motivo">¿Qué pide el cliente? / Falla reportada</label>
+  return html`${camposRecepcion()}
+    <label for="motivo">¿Qué pide el cliente? / Falla reportada</label>
     <textarea id="motivo" name="motivo" required placeholder="Afinación completa, revisar ruido en motor…"></textarea>
     <div class="fila">
       <div><label for="km">Kilometraje</label><input id="km" name="km" inputmode="numeric"></div>
@@ -173,7 +175,9 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
         <div class="fila">
           <div><label for="nombre">Nombre</label><input id="nombre" name="nombre" required></div>
           <div><label for="telefono">Teléfono / WhatsApp</label><input id="telefono" name="telefono" type="tel"></div>
+          <div><label for="telefono2">Otro celular (opcional)</label><input id="telefono2" name="telefono2" type="tel"></div>
           <div><label for="email">Correo (opcional)</label><input id="email" name="email" type="email"></div>
+          <div><label for="direccion">Dirección (opcional)</label><input id="direccion" name="direccion"></div>
         </div>
         <h2>Moto</h2>
         ${camposMoto()}
@@ -192,8 +196,8 @@ export async function crearServicio(c: Ctx): Promise<Response> {
 
   if (!clienteId) {
     if (!f.nombre) return redirigir(conMensaje(volver, "Escribe el nombre del cliente.", "err"));
-    const r = await c.env.DB.prepare("INSERT INTO clientes (nombre, telefono, email) VALUES (?, ?, ?)")
-      .bind(f.nombre, opc(f.telefono), opc(f.email))
+    const r = await c.env.DB.prepare("INSERT INTO clientes (nombre, telefono, telefono2, email, direccion) VALUES (?, ?, ?, ?, ?)")
+      .bind(f.nombre, opc(f.telefono), opc(f.telefono2), opc(f.email), opc(f.direccion))
       .run();
     clienteId = Number(r.meta.last_row_id);
     await registrar(c.env, c.usuario, "dio de alta al cliente", { cliente_id: clienteId, detalle: f.nombre });
@@ -213,11 +217,14 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   }
 
   const mecanicoId = Number(f.mecanico_id) || null;
+  const rec = leerRecepcion(f);
   const r = await c.env.DB.prepare(
-    `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, creado_por)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, creado_por,
+       tipo, funcionamiento, gasolina, estetica)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), c.usuario.id)
+    .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), c.usuario.id,
+      rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica)
     .run();
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
@@ -227,7 +234,9 @@ export async function crearServicio(c: Ctx): Promise<Response> {
 interface ServicioDetalle {
   id: number; cliente_id: number; moto_id: number; motivo: string; estado: Estado; mecanico_id: number | null; km: string | null;
   presupuesto: string | null; fecha_promesa: string | null; creado: string;
-  trabajo_realizado: string | null; refacciones: string | null; total: string | null; actualizado: string; entregado: string | null;
+  trabajo_realizado: string | null; refacciones: string | null; total: string | null;
+  tipo: string | null; funcionamiento: string | null; gasolina: string | null; estetica: string | null; refacciones_json: string | null;
+  repuve_estatus: string | null; repuve_fecha: string | null; repuve_folio: string | null; niv: string | null; actualizado: string; entregado: string | null;
   cliente: string; telefono: string | null; marca: string | null; modelo: string | null; anio: string | null; placas: string | null; color: string | null;
   mecanico: string | null; recibio: string | null;
 }
@@ -235,7 +244,7 @@ interface ServicioDetalle {
 export async function detalleServicio(c: Ctx): Promise<Response> {
   const id = Number(c.params.id);
   const s = await c.env.DB.prepare(
-    `SELECT s.*, cl.nombre AS cliente, cl.telefono, m.marca, m.modelo, m.anio, m.placas, m.color,
+    `SELECT s.*, cl.nombre AS cliente, cl.telefono, m.marca, m.modelo, m.anio, m.placas, m.color, m.niv,
        u.nombre AS mecanico, r.nombre AS recibio
      FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id
      LEFT JOIN usuarios u ON u.id = s.mecanico_id LEFT JOIN usuarios r ON r.id = s.creado_por
@@ -286,7 +295,7 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
                 <input type="checkbox" name="fotos" value="1" checked style="width:auto"> Incluir hasta 6 fotos</label>
               <button type="submit">Generar hoja de servicio</button>
             </form>
-            <p class="suave" style="font-size:13px">Usa lo que está guardado: motivo, trabajo realizado, refacciones, total y observaciones. Guarda los cambios antes de generarla.</p>
+            <p class="suave" style="font-size:13px">Sale con el formato oficial del taller usando lo que está guardado. Guarda los cambios antes de generarla.</p>
             ${docs.results.map((d) => html`<p style="margin:6px 0"><a href="/documentos/${d.id}" target="_blank">${d.nombre}</a>
               <span class="suave" style="font-size:13px">· ${d.quien ?? "—"}, ${fecha(d.creado)} · <a href="/documentos/${d.id}?descargar=1">Descargar</a></span></p>`)}
           </div>
@@ -294,6 +303,7 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
         <div class="panel">
           <h2 style="margin-top:0">Servicio</h2>
           <form method="post" action="/servicios/${s.id}">
+            ${camposRecepcion(s)}
             <label for="motivo">Qué pide el cliente / falla reportada</label>
             <textarea id="motivo" name="motivo" required>${s.motivo}</textarea>
             <div class="fila">
@@ -309,12 +319,13 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
             </div>
             <label for="trabajo_realizado">Trabajo realizado</label>
             <textarea id="trabajo_realizado" name="trabajo_realizado" placeholder="Lo que se le hizo a la moto">${s.trabajo_realizado ?? ""}</textarea>
-            <label for="refacciones">Refacciones y materiales</label>
-            <textarea id="refacciones" name="refacciones" placeholder="Una por renglón: bujía NGK, aceite 20W50 1 L…">${s.refacciones ?? ""}</textarea>
+            <label>Refacciones utilizadas</label>
+            ${camposRefacciones(refacciones(s.refacciones_json, s.refacciones))}
             <div class="fila">
               <div><label for="presupuesto">Presupuesto</label><input id="presupuesto" name="presupuesto" value="${s.presupuesto ?? ""}"></div>
               <div><label for="total">Total cobrado</label><input id="total" name="total" value="${s.total ?? ""}" placeholder="$"></div>
             </div>
+            <fieldset class="grupo"><legend>Estatus de la moto en REPUVE</legend>${camposRepuve(s)}</fieldset>
             <div class="acciones"><button type="submit">Guardar cambios</button></div>
           </form>
         </div>
@@ -416,23 +427,36 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   const mecanicoId = Number(f.mecanico_id) || null;
   const nuevos = {
     motivo: f.motivo, km: opc(f.km), presupuesto: opc(f.presupuesto), fecha_promesa: opc(f.fecha_promesa),
-    trabajo_realizado: opc(f.trabajo_realizado), refacciones: opc(f.refacciones), total: opc(f.total),
+    trabajo_realizado: opc(f.trabajo_realizado), total: opc(f.total),
+    ...leerRecepcion(f), refacciones_json: leerRefacciones(f), ...leerRepuve(f),
   };
   await c.env.DB.prepare(
     `UPDATE servicios SET motivo = ?, mecanico_id = ?, km = ?, presupuesto = ?, fecha_promesa = ?,
-       trabajo_realizado = ?, refacciones = ?, total = ?, actualizado = datetime('now') WHERE id = ?`,
-  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.trabajo_realizado, nuevos.refacciones, nuevos.total, id).run();
+       trabajo_realizado = ?, total = ?, tipo = ?, funcionamiento = ?, gasolina = ?, estetica = ?,
+       refacciones_json = ?, refacciones = NULL, repuve_estatus = ?, repuve_fecha = ?, repuve_folio = ?,
+       actualizado = datetime('now') WHERE id = ?`,
+  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.trabajo_realizado, nuevos.total,
+    nuevos.tipo, nuevos.funcionamiento, nuevos.gasolina, nuevos.estetica, nuevos.refacciones_json,
+    nuevos.repuve_estatus, nuevos.repuve_fecha, nuevos.repuve_folio, id).run();
+  const niv = opc(f.niv)?.toUpperCase() ?? null;
+  const moto = await c.env.DB.prepare("SELECT niv FROM motos WHERE id = ?").bind(s.moto_id).first<{ niv: string | null }>();
+  if ((moto?.niv ?? null) !== niv) await c.env.DB.prepare("UPDATE motos SET niv = ? WHERE id = ?").bind(niv, s.moto_id).run();
 
   if (mecanicoId !== s.mecanico_id) {
     const m = mecanicoId ? await c.env.DB.prepare("SELECT nombre FROM usuarios WHERE id = ?").bind(mecanicoId).first<{ nombre: string }>() : null;
     await registrar(c.env, c.usuario, m ? `asignó a ${m.nombre}` : "quitó al mecánico", { servicio_id: id, cliente_id: s.cliente_id });
   }
-  const campos = ["motivo", "km", "presupuesto", "fecha_promesa", "trabajo_realizado", "refacciones", "total"] as const;
+  const campos = [
+    "motivo", "km", "presupuesto", "fecha_promesa", "trabajo_realizado", "total", "tipo", "funcionamiento", "gasolina", "estetica",
+    "refacciones_json", "repuve_estatus", "repuve_fecha", "repuve_folio",
+  ] as const;
   const cambios = campos.filter((k) => (s[k] ?? null) !== nuevos[k]);
   if (cambios.length) {
     const nombres = {
       motivo: "motivo", km: "kilometraje", presupuesto: "presupuesto", fecha_promesa: "fecha prometida",
-      trabajo_realizado: "trabajo realizado", refacciones: "refacciones", total: "total",
+      trabajo_realizado: "trabajo realizado", total: "total", tipo: "tipo de servicio", funcionamiento: "funcionamiento",
+      gasolina: "gasolina", estetica: "descripción estética", refacciones_json: "refacciones", repuve_estatus: "REPUVE",
+      repuve_fecha: "fecha REPUVE", repuve_folio: "folio REPUVE",
     };
     await registrar(c.env, c.usuario, "editó el servicio", { servicio_id: id, cliente_id: s.cliente_id, detalle: cambios.map((k) => nombres[k]).join(", ") });
   }

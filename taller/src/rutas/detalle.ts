@@ -1,6 +1,6 @@
 import { fecha } from "../html.ts";
 import { hojaDeServicio } from "../pdf.ts";
-import { nombreEstado } from "../types.ts";
+import { lista, refacciones } from "../formato.ts";
 import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
 import { nombreMoto } from "./clientes.ts";
 
@@ -94,7 +94,7 @@ export async function borrarFoto(c: Ctx): Promise<Response> {
 export async function generarHoja(c: Ctx): Promise<Response> {
   const id = Number(c.params.id);
   const s = await c.env.DB.prepare(
-    `SELECT s.*, cl.nombre AS cliente, cl.telefono, m.marca, m.modelo, m.anio, m.placas, m.color, u.nombre AS mecanico
+    `SELECT s.*, cl.nombre AS cliente, cl.telefono, cl.telefono2, cl.email, cl.direccion, m.marca, m.modelo, m.anio, m.placas, m.color, m.niv, u.nombre AS mecanico
      FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id
      LEFT JOIN usuarios u ON u.id = s.mecanico_id WHERE s.id = ?`,
   ).bind(id).first<Record<string, string | null> & { id: number; cliente_id: number }>();
@@ -113,24 +113,35 @@ export async function generarHoja(c: Ctx): Promise<Response> {
     const obj = await c.env.ARCHIVOS.get(ft.r2_key);
     if (obj) bytesFotos.push({ bytes: await obj.arrayBuffer(), tipo: ft.tipo });
   }
-  const soloFecha = (v: string | null) => (v ? fecha(v).split(",")[0] : "");
+  const fechaCorta = (v: string | null) =>
+    v ? new Date(v.replace(" ", "T") + "Z").toLocaleDateString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "2-digit", year: "numeric" }) : "";
   const pdf = await hojaDeServicio({
     folio: s.id,
-    fechaIngreso: soloFecha(s.creado),
-    fechaEntrega: s.entregado ? soloFecha(s.entregado) : null,
-    estado: nombreEstado(s.estado ?? ""),
+    fecha: fechaCorta(s.creado),
+    tipos: lista(s.tipo),
     cliente: s.cliente ?? "",
+    email: s.email,
+    direccion: s.direccion,
     telefono: s.telefono,
-    moto: nombreMoto(s as never),
-    placas: s.placas,
-    color: s.color,
-    km: s.km,
-    mecanico: s.mecanico,
+    telefono2: s.telefono2,
+    moto: [nombreMoto(s as never), s.color].filter(Boolean).join(" · "),
+    funcionamiento: lista(s.funcionamiento),
+    gasolina: s.gasolina,
+    estetica: s.estetica,
     motivo: s.motivo ?? "",
     trabajo: s.trabajo_realizado,
-    refacciones: s.refacciones,
+    km: s.km,
+    mecanico: s.mecanico,
     presupuesto: s.presupuesto,
     total: s.total,
+    refacciones: refacciones(s.refacciones_json, s.refacciones),
+    repuve: {
+      estatus: s.repuve_estatus,
+      placas: s.placas,
+      niv: s.niv,
+      fecha: s.repuve_fecha ? s.repuve_fecha.split("-").reverse().join("/") : null,
+      folio: s.repuve_folio,
+    },
     observaciones: obs.results.map((o) => ({ fecha: fecha(o.creado), quien: o.quien ?? "-", texto: o.texto })),
     fotos: bytesFotos,
     generadoPor: c.usuario.nombre,
