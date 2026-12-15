@@ -10,6 +10,7 @@ import { mandarWhatsApp, vistaCliente } from "./rutas/compartir.ts";
 import { apiLlave, apiNotificaciones, apiPrueba, apiQuitar, apiSuscribir, archivoPwa, revisarAtrasos } from "./rutas/avisos.ts";
 import { avisoCitas, callbackGoogle, conectarGoogle, desconectarGoogle, elegirCalendario, paginaCitas, paginaGoogle, sincronizarAhora } from "./rutas/google.ts";
 import { sincronizarDrive } from "./drive.ts";
+import { paginaPrivacidad } from "./rutas/privacidad.ts";
 import { actualizarServicio, apiEstado, crearServicio, detalleServicio, nuevoServicio, tablero } from "./rutas/servicios.ts";
 
 type Handler = (c: Ctx) => Promise<Response>;
@@ -95,6 +96,7 @@ export default {
     }
     if (url.pathname === "/logout" && metodo === "POST") return logout(env, req);
     if (url.pathname === "/setup") return setup(env, req);
+    if (url.pathname === "/privacidad" && metodo === "GET") return paginaPrivacidad();
     // Enlace privado del cliente (sin sesión): /c/<token> y /c/<token>/<foto>
     const cli = url.pathname.match(/^\/c\/([A-Za-z0-9_-]+)(?:\/(\d+))?\/?$/);
     if (cli && metodo === "GET") return vistaCliente(env, req, cli[1], cli[2] ?? null);
