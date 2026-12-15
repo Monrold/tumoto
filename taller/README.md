@@ -1,0 +1,44 @@
+# App del taller · Tu Moto Custom
+
+App web interna para el taller: login con contraseña, mecánicos como usuarios, tablero Kanban de servicios,
+expediente por cliente y bitácora de quién hizo qué. Corre en Cloudflare Workers con D1 (base de datos).
+
+> El repositorio es público: **nunca** pongas contraseñas ni llaves en estos archivos. Van como secretos de Cloudflare.
+
+## Etapas
+
+1. ✅ Login, mecánicos (admin / mecánico), Kanban, clientes y motos, bitácora.
+2. ⏳ Detalle de tarjeta: observaciones del mecánico, fotos (R2) y hoja de servicio en PDF.
+3. ⏳ Expediente con Google Drive: carpeta por cliente y copia de fotos y PDFs.
+
+## Publicarla en tu cuenta de Cloudflare (una sola vez)
+
+Desde esta carpeta (`taller/`), con Node 20 o más nuevo:
+
+```sh
+npm install
+npx wrangler login                     # abre el navegador para entrar a tu cuenta de Cloudflare
+npx wrangler d1 create tumoto-taller   # copia el database_id que imprime y pégalo en wrangler.toml
+npm run db:migrate                     # crea las tablas en D1
+npx wrangler secret put SETUP_KEY      # inventa una clave larga; solo sirve para crear tu cuenta de admin
+npm run deploy                         # publica la app y te da la dirección (…workers.dev)
+```
+
+Luego abre `https://<tu-app>.workers.dev/setup`, escribe la `SETUP_KEY` y crea tu cuenta de admin.
+Después de eso `/setup` deja de funcionar y das de alta a los mecánicos desde **Mecánicos**.
+
+Recomendado: ponerle un dominio propio (por ejemplo `taller.tumotocustom.com`) desde el panel de Cloudflare.
+
+## Roles
+
+- **Admin:** todo lo del mecánico, más dar de alta, desactivar y cambiar contraseña a mecánicos, y ver la bitácora completa.
+- **Mecánico:** ve el tablero y los expedientes, recibe motos, mueve tarjetas y edita servicios.
+
+## Desarrollo local
+
+```sh
+echo 'SETUP_KEY=prueba' > .dev.vars
+npm run db:migrate:local
+npm run dev        # http://localhost:8787
+npm run typecheck
+```
