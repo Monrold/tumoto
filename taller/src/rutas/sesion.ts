@@ -1,3 +1,4 @@
+import { panelAvisos } from "./avisos.ts";
 import type { Env } from "../types.ts";
 import { aviso, html, pagina } from "../html.ts";
 import {
@@ -130,6 +131,7 @@ export async function cuenta(c: Ctx): Promise<Response> {
           <input id="repetir" name="repetir" type="password" autocomplete="new-password" required minlength="8">
           <div class="acciones"><button type="submit">Guardar contraseña</button></div>
         </form>
-      </div>`,
+      </div>
+      ${panelAvisos()}`,
   });
 }

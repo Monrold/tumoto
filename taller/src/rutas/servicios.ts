@@ -1,14 +1,23 @@
-import { aviso, fecha, html, pagina, raw } from "../html.ts";
+import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
 import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
+import { destinatarios, notificar } from "../push.ts";
 import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS, type Etapa } from "./detalle.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
 interface TarjetaFila {
-  id: number; motivo: string; estado: Estado; creado: string; actualizado: string; fecha_promesa: string | null;
+  id: number; motivo: string; estado: Estado; creado: string; actualizado: string; fecha_promesa: string | null; hora_promesa: string | null; entrada: string | null;
   cliente: string; marca: string | null; modelo: string | null; anio: string | null; mecanico: string | null; mecanico_id: number | null;
   nfotos: number; nobs: number;
+}
+
+/** "Entrega 15-dic, 5:00 p.m." en rojo si ya pasó y la moto no se ha entregado. */
+function promesa(s: { estado: string; fecha_promesa: string | null; hora_promesa: string | null }) {
+  if (!s.fecha_promesa || s.estado === "entregada") return "";
+  const cuando = `${s.fecha_promesa}T${s.hora_promesa ?? "23:59"}`;
+  const tarde = cuando < ahoraLocal();
+  return html`<span class="${tarde ? "tarde" : ""}">Entrega ${fechaLocal(s.fecha_promesa, false)}${s.hora_promesa ? `, ${horaLocal(s.hora_promesa)}` : ""}</span>`;
 }
 
 function diasEnTaller(creado: string): string {
@@ -19,7 +28,7 @@ function diasEnTaller(creado: string): string {
 export async function tablero(c: Ctx): Promise<Response> {
   const mios = c.url.searchParams.get("mios") === "1";
   const { results } = await c.env.DB.prepare(
-    `SELECT s.id, s.motivo, s.estado, s.creado, s.actualizado, s.fecha_promesa, s.mecanico_id,
+    `SELECT s.id, s.motivo, s.estado, s.creado, s.actualizado, s.fecha_promesa, s.hora_promesa, s.entrada, s.mecanico_id,
        cl.nombre AS cliente, m.marca, m.modelo, m.anio, u.nombre AS mecanico,
        (SELECT COUNT(*) FROM fotos f WHERE f.servicio_id = s.id) AS nfotos,
        (SELECT COUNT(*) FROM observaciones o WHERE o.servicio_id = s.id) AS nobs
@@ -46,6 +55,7 @@ export async function tablero(c: Ctx): Promise<Response> {
           <div class="t2">${s.cliente}</div>
           <div class="t2">${s.motivo.length > 80 ? s.motivo.slice(0, 80) + "…" : s.motivo}</div>
           <div class="t3"><span>#${s.id} · ${s.mecanico ?? "Sin mecánico"}</span><span>${diasEnTaller(s.creado)}</span></div>
+          <div class="t3"><span>Entró ${fechaLocal(s.entrada) || fecha(s.creado)}</span>${promesa(s)}</div>
           ${s.nfotos || s.nobs ? html`<div class="t3"><span>${[s.nfotos ? `${s.nfotos} archivo${s.nfotos === 1 ? "" : "s"}` : "", s.nobs ? `${s.nobs} obs.` : ""].filter(Boolean).join(" · ")}</span></div>` : ""}
           <select class="movil" aria-label="Mover servicio #${s.id}" data-id="${s.id}">${opciones(s.estado)}</select>
         </a>`)}
@@ -107,14 +117,23 @@ async function mecanicosActivos(c: Ctx) {
   return results;
 }
 
+function camposHorario(v: { entrada?: string | null; fecha_promesa?: string | null; hora_promesa?: string | null; salida?: string | null } = {}, conSalida = false) {
+  return html`<div class="fila">
+      <div><label for="entrada">Entrada de la moto</label><input id="entrada" name="entrada" type="datetime-local" value="${v.entrada ?? ahoraLocal()}" required></div>
+      <div><label for="fecha_promesa">Entrega prometida (día)</label><input id="fecha_promesa" name="fecha_promesa" type="date" value="${v.fecha_promesa ?? ""}"></div>
+      <div><label for="hora_promesa">Hora de entrega prometida</label><input id="hora_promesa" name="hora_promesa" type="time" value="${v.hora_promesa ?? ""}"></div>
+      ${conSalida ? html`<div><label for="salida">Salida (entregada)</label><input id="salida" name="salida" type="datetime-local" value="${v.salida ?? ""}"></div>` : ""}
+    </div>`;
+}
+
 function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number) {
-  return html`${camposTipo()}
+  return html`${camposHorario()}
+    ${camposTipo()}
     <label for="motivo">¿Qué pide el cliente? / Falla reportada</label>
     <textarea id="motivo" name="motivo" required placeholder="Afinación completa, revisar ruido en motor…"></textarea>
     <div class="fila">
       <div><label for="km">Kilometraje</label><input id="km" name="km" inputmode="numeric"></div>
       <div><label for="presupuesto">Presupuesto / cotización</label><input id="presupuesto" name="presupuesto" placeholder="$"></div>
-      <div><label for="fecha_promesa">Fecha de entrega prometida</label><input id="fecha_promesa" name="fecha_promesa" type="date"></div>
       <div><label for="mecanico_id">Mecánico</label><select id="mecanico_id" name="mecanico_id">
         <option value="">Sin asignar</option>
         ${mecanicos.map((m) => html`<option value="${m.id}" ${m.id === yo ? "selected" : ""}>${m.nombre}</option>`)}
@@ -238,15 +257,16 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   const rec = leerRecepcion(f);
   const rep = leerRepuve(f);
   const r = await c.env.DB.prepare(
-    `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, creado_por,
+    `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, hora_promesa, entrada, creado_por,
        tipo, funcionamiento, gasolina, estetica, repuve_estatus, repuve_fecha, repuve_folio, refacciones_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), c.usuario.id,
+    .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), opc(f.hora_promesa), opc(f.entrada) ?? ahoraLocal(), c.usuario.id,
       rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica, rep.repuve_estatus, rep.repuve_fecha, rep.repuve_folio, leerRefacciones(f))
     .run();
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
+  c.espera(avisarMotoNueva(c, id, mecanicoId));
   // Sin JavaScript, las fotos/videos llegan junto con el formulario.
   const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
   const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, null, "recepcion") : null;
@@ -297,6 +317,7 @@ interface ServicioDetalle {
   trabajo_realizado: string | null; refacciones: string | null; total: string | null;
   tipo: string | null; funcionamiento: string | null; gasolina: string | null; estetica: string | null; refacciones_json: string | null;
   repuve_estatus: string | null; repuve_fecha: string | null; repuve_folio: string | null; niv: string | null; actualizado: string; entregado: string | null;
+  entrada: string | null; hora_promesa: string | null; salida: string | null;
   cliente: string; telefono: string | null; marca: string | null; modelo: string | null; anio: string | null; placas: string | null; color: string | null;
   mecanico: string | null; recibio: string | null;
 }
@@ -346,7 +367,7 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
             <h2 style="margin-top:0">Cliente y moto</h2>
             <p style="margin:0"><a href="/clientes/${s.cliente_id}"><strong>${s.cliente}</strong></a> ${s.telefono ? html`· <a href="tel:${s.telefono}">${s.telefono}</a>` : ""}</p>
             <p class="suave">${[nombreMoto(s), s.color, s.placas ? `placas ${s.placas}` : ""].filter(Boolean).join(" · ")}</p>
-            <p class="suave" style="font-size:13px">Recibió ${s.recibio ?? "—"} el ${fecha(s.creado)}${s.entregado ? ` · entregada el ${fecha(s.entregado)}` : ""}</p>
+            <p class="suave" style="font-size:13px">Entrada: ${fechaLocal(s.entrada) || fecha(s.creado)} (recibió ${s.recibio ?? "—"})${s.fecha_promesa ? ` · Prometida: ${fechaLocal(s.fecha_promesa, false)}${s.hora_promesa ? `, ${horaLocal(s.hora_promesa)}` : ""}` : ""}${s.salida ? ` · Salida: ${fechaLocal(s.salida)}` : ""}</p>
           </div>
           <div class="panel" id="hoja">
             <h2 style="margin-top:0">Hoja de servicio (PDF)</h2>
@@ -375,8 +396,8 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
             </div>
             <div class="fila">
               <div><label for="km">Kilometraje</label><input id="km" name="km" value="${s.km ?? ""}" inputmode="numeric"></div>
-              <div><label for="fecha_promesa">Entrega prometida</label><input id="fecha_promesa" name="fecha_promesa" type="date" value="${s.fecha_promesa ?? ""}"></div>
             </div>
+            ${camposHorario(s, true)}
             <label for="trabajo_realizado">Trabajo realizado</label>
             <textarea id="trabajo_realizado" name="trabajo_realizado" placeholder="Lo que se le hizo a la moto">${s.trabajo_realizado ?? ""}</textarea>
             <label>Cobro desglosado: refacciones y mano de obra</label>
@@ -511,13 +532,55 @@ const JS_ARCHIVOS = `
 })();
 `;
 
+async function datosAviso(c: Ctx, id: number) {
+  return c.env.DB.prepare(
+    `SELECT s.id, s.motivo, s.mecanico_id, cl.nombre AS cliente, m.marca, m.modelo FROM servicios s
+     JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id WHERE s.id = ?`,
+  ).bind(id).first<{ id: number; motivo: string; mecanico_id: number | null; cliente: string; marca: string | null; modelo: string | null }>();
+}
+
+async function avisarMotoNueva(c: Ctx, id: number, mecanicoId: number | null) {
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  const para = await destinatarios(c.env, { excepto: c.usuario.id, ademas: [mecanicoId] });
+  await notificar(c.env, para, {
+    titulo: `🏍️ Llegó una moto: ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · ${s.motivo}${mecanicoId ? "" : " · sin mecánico asignado"}`,
+    url: `/servicios/${id}`,
+  });
+}
+
+async function avisarAsignacion(c: Ctx, id: number, mecanicoId: number) {
+  if (mecanicoId === c.usuario.id) return;
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  await notificar(c.env, [mecanicoId], {
+    titulo: `🔧 Te asignaron la ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · ${s.motivo} (asignó ${c.usuario.nombre})`,
+    url: `/servicios/${id}`,
+  });
+}
+
+async function avisarLista(c: Ctx, id: number) {
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  const para = await destinatarios(c.env, { soloAdmins: true, excepto: c.usuario.id });
+  await notificar(c.env, para, {
+    titulo: `✅ Lista para entregar: ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · la marcó ${c.usuario.nombre}`,
+    url: `/servicios/${id}`,
+  });
+}
+
 async function cambiarEstado(c: Ctx, id: number, anterior: string, nuevo: Estado, clienteId: number) {
   await c.env.DB.prepare(
     `UPDATE servicios SET estado = ?1, actualizado = datetime('now'),
-       entregado = CASE WHEN ?1 = 'entregada' THEN coalesce(entregado, datetime('now')) ELSE NULL END
+       entregado = CASE WHEN ?1 = 'entregada' THEN coalesce(entregado, datetime('now')) ELSE NULL END,
+       salida = CASE WHEN ?1 = 'entregada' THEN coalesce(salida, ?3) ELSE salida END
      WHERE id = ?2`,
-  ).bind(nuevo, id).run();
+  ).bind(nuevo, id, ahoraLocal()).run();
   await registrar(c.env, c.usuario, `movió a "${nombreEstado(nuevo)}"`, { servicio_id: id, cliente_id: clienteId, detalle: `antes: ${nombreEstado(anterior)}` });
+  if (nuevo === "lista") c.espera(avisarLista(c, id));
 }
 
 export async function actualizarServicio(c: Ctx): Promise<Response> {
@@ -529,17 +592,20 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   const mecanicoId = Number(f.mecanico_id) || null;
   const nuevos = {
     motivo: f.motivo, km: opc(f.km), presupuesto: opc(f.presupuesto), fecha_promesa: opc(f.fecha_promesa),
+    hora_promesa: opc(f.hora_promesa), entrada: opc(f.entrada) ?? s.entrada, salida: opc(f.salida),
     trabajo_realizado: opc(f.trabajo_realizado), total: opc(f.total),
     ...leerRecepcion(f), refacciones_json: leerRefacciones(f), ...leerRepuve(f),
   };
   await c.env.DB.prepare(
-    `UPDATE servicios SET motivo = ?, mecanico_id = ?, km = ?, presupuesto = ?, fecha_promesa = ?,
+    `UPDATE servicios SET motivo = ?, mecanico_id = ?, km = ?, presupuesto = ?, fecha_promesa = ?, hora_promesa = ?, entrada = ?, salida = ?,
        trabajo_realizado = ?, total = ?, tipo = ?, funcionamiento = ?, gasolina = ?, estetica = ?,
        refacciones_json = ?, refacciones = NULL, repuve_estatus = ?, repuve_fecha = ?, repuve_folio = ?,
        actualizado = datetime('now') WHERE id = ?`,
-  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.trabajo_realizado, nuevos.total,
+  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.hora_promesa, nuevos.entrada, nuevos.salida, nuevos.trabajo_realizado, nuevos.total,
     nuevos.tipo, nuevos.funcionamiento, nuevos.gasolina, nuevos.estetica, nuevos.refacciones_json,
     nuevos.repuve_estatus, nuevos.repuve_fecha, nuevos.repuve_folio, id).run();
+  if (nuevos.fecha_promesa !== s.fecha_promesa || nuevos.hora_promesa !== s.hora_promesa)
+    await c.env.DB.prepare("UPDATE servicios SET aviso_tarde = 0 WHERE id = ?").bind(id).run();
   const niv = opc(f.niv)?.toUpperCase() ?? null;
   const moto = await c.env.DB.prepare("SELECT niv FROM motos WHERE id = ?").bind(s.moto_id).first<{ niv: string | null }>();
   if ((moto?.niv ?? null) !== niv) await c.env.DB.prepare("UPDATE motos SET niv = ? WHERE id = ?").bind(niv, s.moto_id).run();
@@ -547,15 +613,16 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   if (mecanicoId !== s.mecanico_id) {
     const m = mecanicoId ? await c.env.DB.prepare("SELECT nombre FROM usuarios WHERE id = ?").bind(mecanicoId).first<{ nombre: string }>() : null;
     await registrar(c.env, c.usuario, m ? `asignó a ${m.nombre}` : "quitó al mecánico", { servicio_id: id, cliente_id: s.cliente_id });
+    if (mecanicoId) c.espera(avisarAsignacion(c, id, mecanicoId));
   }
   const campos = [
-    "motivo", "km", "presupuesto", "fecha_promesa", "trabajo_realizado", "total", "tipo", "funcionamiento", "gasolina", "estetica",
+    "motivo", "km", "presupuesto", "fecha_promesa", "hora_promesa", "entrada", "salida", "trabajo_realizado", "total", "tipo", "funcionamiento", "gasolina", "estetica",
     "refacciones_json", "repuve_estatus", "repuve_fecha", "repuve_folio",
   ] as const;
   const cambios = campos.filter((k) => (s[k] ?? null) !== nuevos[k]);
   if (cambios.length) {
     const nombres = {
-      motivo: "motivo", km: "kilometraje", presupuesto: "presupuesto", fecha_promesa: "fecha prometida",
+      motivo: "motivo", km: "kilometraje", presupuesto: "presupuesto", fecha_promesa: "fecha prometida", hora_promesa: "hora prometida", entrada: "hora de entrada", salida: "hora de salida",
       trabajo_realizado: "trabajo realizado", total: "total", tipo: "tipo de servicio", funcionamiento: "funcionamiento",
       gasolina: "gasolina", estetica: "descripción estética", refacciones_json: "refacciones", repuve_estatus: "REPUVE",
       repuve_fecha: "fecha REPUVE", repuve_folio: "folio REPUVE",

@@ -47,6 +47,17 @@ Recomendado: ponerle un dominio propio (por ejemplo `taller.tumotocustom.com`) d
 La hoja de servicio usa la plantilla oficial del taller (`src/plantilla-hoja-servicio.pdf`) y llena sus campos encima. Las posiciones de cada campo están en `src/pdf.ts` (constante `P`).
 El PDF se genera desde el detalle del servicio, se guarda en R2 y queda listado en la tarjeta. Incluye hasta 6 fotos.
 
+## App en el celular y avisos
+
+- **Instalar:** en Android, Chrome ofrece *Instalar app*. En iPhone, abre la app en Safari y toca **Compartir → Agregar a inicio**, y luego ábrela desde ese ícono.
+- **Activar avisos:** entra a **Mi cuenta → Avisos en este celular → Activar avisos aquí**. Cada persona lo hace en su propio celular.
+- **Qué avisa:**
+  - Llegó una moto (a todos).
+  - Te asignaron una moto (al mecánico).
+  - Una moto quedó lista (a los admins).
+  - Una entrega prometida ya va tarde (a los admins y al mecánico). Esto lo revisa un cron cada 15 minutos (`[triggers]` en `wrangler.toml`).
+- **Llaves VAPID:** las genera la app sola la primera vez y las guarda en la tabla `config`. No hay que configurar secretos.
+
 ## Roles
 
 - **Admin:** todo lo del mecánico, más dar de alta, desactivar y cambiar contraseña a mecánicos, y ver la bitácora completa.

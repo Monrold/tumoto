@@ -24,3 +24,7 @@ bucket_name = "tumoto-taller-archivos"
 
 # Secretos (NO van en este archivo, el repo es público):
 #   npx wrangler secret put SETUP_KEY   -> clave de un solo uso para crear la cuenta de admin en /setup
+
+# Cada 15 minutos revisa entregas prometidas que ya van tarde y avisa al celular.
+[triggers]
+crons = ["*/15 * * * *"]
