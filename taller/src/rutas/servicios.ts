@@ -409,6 +409,12 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
 
       ${seccionArchivos(s.id, "recepcion", "Fotos y videos: cómo llegó la moto", "Estado de la moto al recibirla.", fotos.results.filter((f) => f.etapa === "recepcion"), puedeBorrar)}
       ${seccionArchivos(s.id, "servicio", "Fotos y videos del servicio realizado", "El trabajo que se le hizo: antes y después, piezas cambiadas, prueba de manejo…", fotos.results.filter((f) => f.etapa !== "recepcion"), puedeBorrar)}
+      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <form method="post" action="/servicios/${s.id}/whatsapp" target="_blank" style="margin:0"><button type="submit">💬 Mandar fotos y videos por WhatsApp</button></form>
+        <span class="suave" style="font-size:13px">${s.telefono
+          ? html`Se abre WhatsApp con el mensaje listo para ${s.telefono} y un enlace privado a sus fotos y videos. Solo toca Enviar.`
+          : html`El cliente no tiene teléfono guardado: WhatsApp te dejará elegir el chat. Puedes agregarlo en su expediente.`}</span>
+      </div>
       <script>${raw(JS_ARCHIVOS)}</script>
 
       <h2>Historial</h2>

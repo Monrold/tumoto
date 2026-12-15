@@ -1,4 +1,5 @@
 import { fecha } from "../html.ts";
+import type { Env } from "../types.ts";
 import { hojaDeServicio } from "../pdf.ts";
 import { lista, refacciones } from "../formato.ts";
 import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
@@ -99,12 +100,16 @@ export async function subirFotos(c: Ctx): Promise<Response> {
 export async function verFoto(c: Ctx): Promise<Response> {
   const f = await c.env.DB.prepare("SELECT r2_key, tipo FROM fotos WHERE id = ?").bind(Number(c.params.id)).first<{ r2_key: string; tipo: string }>();
   if (!f) return noEncontrado();
-  // Los videos necesitan "Range" para poder adelantarlos (y para que el iPhone los reproduzca).
-  const pideRango = c.req.headers.has("Range");
-  const obj = await c.env.ARCHIVOS.get(f.r2_key, pideRango ? { range: c.req.headers } : undefined);
+  return servirArchivo(c.env, c.req, f.r2_key, f.tipo);
+}
+
+/** Sirve un archivo de R2. Los videos necesitan "Range" para poder adelantarlos (y para que el iPhone los reproduzca). */
+export async function servirArchivo(env: Env, req: Request, key: string, tipo: string): Promise<Response> {
+  const pideRango = req.headers.has("Range");
+  const obj = await env.ARCHIVOS.get(key, pideRango ? { range: req.headers } : undefined);
   if (!obj) return noEncontrado();
   const headers = new Headers({
-    "Content-Type": f.tipo, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes",
+    "Content-Type": tipo, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes",
   });
   const rango = obj.range as { offset?: number; length?: number } | undefined;
   if (pideRango && rango && "body" in obj) {
