@@ -11,7 +11,19 @@ expediente por cliente y bitácora de quién hizo qué. Corre en Cloudflare Work
 2. ✅ Detalle de tarjeta: observaciones del mecánico, fotos (R2) y hoja de servicio en PDF.
 3. ⏳ Expediente con Google Drive: carpeta por cliente y copia de fotos y PDFs.
 
-## Publicarla en tu cuenta de Cloudflare (una sola vez)
+## Publicarla desde el panel de Cloudflare (conectada a GitHub)
+
+Workers & Pages → Create → Workers → Import a repository → `Monrold/tumoto`, con:
+
+- **Project name:** `tumoto-taller` (igual que `name` en `wrangler.toml`)
+- **Build command:** vacío
+- **Deploy command:** `npx wrangler d1 migrations apply tumoto-taller --remote && npx wrangler deploy`
+- **Root directory:** `taller`
+- **Production branch:** la rama donde esté la app (`main` cuando se fusionen los PRs)
+
+Luego, en Settings → Variables and Secrets, agrega el secreto `SETUP_KEY`.
+
+## Publicarla desde tu compu (una sola vez)
 
 Desde esta carpeta (`taller/`), con Node 20 o más nuevo:
 
