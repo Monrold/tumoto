@@ -24,10 +24,10 @@ export interface DatosHoja {
   generado: string;
 }
 
-const NARANJA = rgb(0.976, 0.451, 0.086);
+const AMARILLO = rgb(0.980, 0.800, 0.082);
+const NEGRO_FONDO = rgb(0, 0, 0);
 const GRIS = rgb(0.4, 0.4, 0.43);
 const NEGRO = rgb(0.1, 0.1, 0.11);
-const LINEA = rgb(0.85, 0.85, 0.87);
 
 /** Las fuentes estándar de PDF solo traen caracteres WinAnsi (sí incluye acentos y ñ). */
 function limpio(t: string): string {
@@ -95,23 +95,29 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   const seccion = (titulo: string) => {
     espacio(40);
     y -= 10;
-    texto(titulo.toUpperCase(), M, { tam: 9, fuente: negrita, color: NARANJA });
+    texto(titulo.toUpperCase(), M, { tam: 9, fuente: negrita, color: NEGRO });
     y -= 5;
-    pag.drawLine({ start: { x: M, y }, end: { x: ANCHO - M, y }, thickness: 0.7, color: LINEA });
+    pag.drawLine({ start: { x: M, y }, end: { x: ANCHO - M, y }, thickness: 1.5, color: AMARILLO });
     y -= 14;
   };
 
-  // Encabezado
-  pag.drawRectangle({ x: 0, y: ALTO - 6, width: ANCHO, height: 6, color: NARANJA });
-  texto(TALLER.nombre, M, { tam: 20, fuente: negrita });
+  // Encabezado: franja negra con el nombre en blanco y amarillo
+  const ALTO_FRANJA = 78;
+  pag.drawRectangle({ x: 0, y: ALTO - ALTO_FRANJA, width: ANCHO, height: ALTO_FRANJA, color: NEGRO_FONDO });
+  pag.drawRectangle({ x: 0, y: ALTO - ALTO_FRANJA - 4, width: ANCHO, height: 4, color: AMARILLO });
+  y = ALTO - 36;
+  const [n1, ...resto] = TALLER.nombre.split(" ");
+  const n2 = resto.join(" ");
+  texto(n1 + " ", M, { tam: 20, fuente: negrita, color: rgb(1, 1, 1) });
+  texto(n2, M + negrita.widthOfTextAtSize(limpio(n1 + " "), 20), { tam: 20, fuente: negrita, color: AMARILLO });
   const folio = `Hoja de servicio #${d.folio}`;
-  pag.drawText(folio, { x: ANCHO - M - negrita.widthOfTextAtSize(folio, 13), y: y + 4, size: 13, font: negrita, color: NARANJA });
+  pag.drawText(folio, { x: ANCHO - M - negrita.widthOfTextAtSize(folio, 13), y: y + 4, size: 13, font: negrita, color: AMARILLO });
   y -= 16;
   for (const l of [TALLER.direccion, [TALLER.telefono, TALLER.horario].filter(Boolean).join(" · ")].filter(Boolean)) {
-    texto(l, M, { tam: 8.5, color: GRIS });
+    texto(l, M, { tam: 8.5, color: rgb(0.8, 0.8, 0.82) });
     y -= 11;
   }
-  y -= 6;
+  y = ALTO - ALTO_FRANJA - 10;
 
   // Datos en dos columnas
   const pares: [string, string][] = [
