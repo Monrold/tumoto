@@ -8,7 +8,7 @@ expediente por cliente y bitácora de quién hizo qué. Corre en Cloudflare Work
 ## Etapas
 
 1. ✅ Login, mecánicos (admin / mecánico), Kanban, clientes y motos, bitácora.
-2. ⏳ Detalle de tarjeta: observaciones del mecánico, fotos (R2) y hoja de servicio en PDF.
+2. ✅ Detalle de tarjeta: observaciones del mecánico, fotos (R2) y hoja de servicio en PDF.
 3. ⏳ Expediente con Google Drive: carpeta por cliente y copia de fotos y PDFs.
 
 ## Publicarla en tu cuenta de Cloudflare (una sola vez)
@@ -19,6 +19,7 @@ Desde esta carpeta (`taller/`), con Node 20 o más nuevo:
 npm install
 npx wrangler login                     # abre el navegador para entrar a tu cuenta de Cloudflare
 npx wrangler d1 create tumoto-taller   # copia el database_id que imprime y pégalo en wrangler.toml
+npx wrangler r2 bucket create tumoto-taller-archivos   # bucket para fotos y PDFs
 npm run db:migrate                     # crea las tablas en D1
 npx wrangler secret put SETUP_KEY      # inventa una clave larga; solo sirve para crear tu cuenta de admin
 npm run deploy                         # publica la app y te da la dirección (…workers.dev)
@@ -29,10 +30,15 @@ Después de eso `/setup` deja de funcionar y das de alta a los mecánicos desde 
 
 Recomendado: ponerle un dominio propio (por ejemplo `taller.tumotocustom.com`) desde el panel de Cloudflare.
 
+## Hoja de servicio
+
+Los datos del taller que salen en el PDF (dirección, teléfono, horario, texto de garantía) están en `src/taller.ts`.
+El PDF se genera desde el detalle del servicio, se guarda en R2 y queda listado en la tarjeta. Incluye hasta 6 fotos.
+
 ## Roles
 
 - **Admin:** todo lo del mecánico, más dar de alta, desactivar y cambiar contraseña a mecánicos, y ver la bitácora completa.
-- **Mecánico:** ve el tablero y los expedientes, recibe motos, mueve tarjetas y edita servicios.
+- **Mecánico:** ve el tablero y los expedientes, recibe motos, mueve tarjetas, edita servicios, escribe observaciones, sube fotos y genera la hoja de servicio. Solo puede borrar sus propias fotos y observaciones.
 
 ## Desarrollo local
 

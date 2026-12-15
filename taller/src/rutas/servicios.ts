@@ -6,6 +6,7 @@ import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, typ
 interface TarjetaFila {
   id: number; motivo: string; estado: Estado; creado: string; actualizado: string; fecha_promesa: string | null;
   cliente: string; marca: string | null; modelo: string | null; anio: string | null; mecanico: string | null; mecanico_id: number | null;
+  nfotos: number; nobs: number;
 }
 
 function diasEnTaller(creado: string): string {
@@ -17,7 +18,9 @@ export async function tablero(c: Ctx): Promise<Response> {
   const mios = c.url.searchParams.get("mios") === "1";
   const { results } = await c.env.DB.prepare(
     `SELECT s.id, s.motivo, s.estado, s.creado, s.actualizado, s.fecha_promesa, s.mecanico_id,
-       cl.nombre AS cliente, m.marca, m.modelo, m.anio, u.nombre AS mecanico
+       cl.nombre AS cliente, m.marca, m.modelo, m.anio, u.nombre AS mecanico,
+       (SELECT COUNT(*) FROM fotos f WHERE f.servicio_id = s.id) AS nfotos,
+       (SELECT COUNT(*) FROM observaciones o WHERE o.servicio_id = s.id) AS nobs
      FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id
      LEFT JOIN usuarios u ON u.id = s.mecanico_id
      WHERE (s.estado != 'entregada' OR s.entregado > datetime('now', '-14 days'))
@@ -41,6 +44,7 @@ export async function tablero(c: Ctx): Promise<Response> {
           <div class="t2">${s.cliente}</div>
           <div class="t2">${s.motivo.length > 80 ? s.motivo.slice(0, 80) + "…" : s.motivo}</div>
           <div class="t3"><span>#${s.id} · ${s.mecanico ?? "Sin mecánico"}</span><span>${diasEnTaller(s.creado)}</span></div>
+          ${s.nfotos || s.nobs ? html`<div class="t3"><span>${[s.nfotos ? `${s.nfotos} foto${s.nfotos === 1 ? "" : "s"}` : "", s.nobs ? `${s.nobs} obs.` : ""].filter(Boolean).join(" · ")}</span></div>` : ""}
           <select class="movil" aria-label="Mover servicio #${s.id}" data-id="${s.id}">${opciones(s.estado)}</select>
         </a>`)}
       </div>
@@ -222,7 +226,8 @@ export async function crearServicio(c: Ctx): Promise<Response> {
 
 interface ServicioDetalle {
   id: number; cliente_id: number; moto_id: number; motivo: string; estado: Estado; mecanico_id: number | null; km: string | null;
-  presupuesto: string | null; fecha_promesa: string | null; creado: string; actualizado: string; entregado: string | null;
+  presupuesto: string | null; fecha_promesa: string | null; creado: string;
+  trabajo_realizado: string | null; refacciones: string | null; total: string | null; actualizado: string; entregado: string | null;
   cliente: string; telefono: string | null; marca: string | null; modelo: string | null; anio: string | null; placas: string | null; color: string | null;
   mecanico: string | null; recibio: string | null;
 }
@@ -239,13 +244,23 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
     .bind(id)
     .first<ServicioDetalle>();
   if (!s) return noEncontrado();
-  const [mecanicos, movs] = await Promise.all([
+  const [mecanicos, movs, obs, fotos, docs] = await Promise.all([
     mecanicosActivos(c),
     c.env.DB.prepare(
       `SELECT b.fecha, b.accion, b.detalle, u.nombre AS quien FROM bitacora b LEFT JOIN usuarios u ON u.id = b.usuario_id
        WHERE b.servicio_id = ? ORDER BY b.id DESC`,
     ).bind(id).all<{ fecha: string; accion: string; detalle: string | null; quien: string | null }>(),
+    c.env.DB.prepare(
+      "SELECT o.id, o.texto, o.creado, o.usuario_id, u.nombre AS quien FROM observaciones o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.servicio_id = ? ORDER BY o.id DESC",
+    ).bind(id).all<{ id: number; texto: string; creado: string; usuario_id: number; quien: string | null }>(),
+    c.env.DB.prepare(
+      "SELECT f.id, f.nota, f.tipo, f.creado, f.usuario_id, u.nombre AS quien FROM fotos f LEFT JOIN usuarios u ON u.id = f.usuario_id WHERE f.servicio_id = ? ORDER BY f.id DESC",
+    ).bind(id).all<{ id: number; nota: string | null; tipo: string; creado: string; usuario_id: number; quien: string | null }>(),
+    c.env.DB.prepare(
+      "SELECT d.id, d.nombre, d.creado, u.nombre AS quien FROM documentos d LEFT JOIN usuarios u ON u.id = d.usuario_id WHERE d.servicio_id = ? ORDER BY d.id DESC",
+    ).bind(id).all<{ id: number; nombre: string; creado: string; quien: string | null }>(),
   ]);
+  const puedeBorrar = (autor: number) => c.usuario.rol === "admin" || c.usuario.id === autor;
   // Si el mecánico asignado ya está desactivado, que siga apareciendo en la lista.
   if (s.mecanico_id && !mecanicos.some((m) => m.id === s.mecanico_id)) mecanicos.push({ id: s.mecanico_id, nombre: s.mecanico ?? "—" });
 
@@ -257,11 +272,24 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
       <h1>#${s.id} · ${nombreMoto(s)} <span class="etq">${nombreEstado(s.estado)}</span></h1>
       ${aviso(c.url.searchParams.get("err"))}${aviso(c.url.searchParams.get("ok"), true)}
       <div class="fila" style="gap:16px;align-items:start">
-        <div class="panel">
-          <h2 style="margin-top:0">Cliente y moto</h2>
-          <p style="margin:0"><a href="/clientes/${s.cliente_id}"><strong>${s.cliente}</strong></a> ${s.telefono ? html`· <a href="tel:${s.telefono}">${s.telefono}</a>` : ""}</p>
-          <p class="suave">${[nombreMoto(s), s.color, s.placas ? `placas ${s.placas}` : ""].filter(Boolean).join(" · ")}</p>
-          <p class="suave" style="font-size:13px">Recibió ${s.recibio ?? "—"} el ${fecha(s.creado)}${s.entregado ? ` · entregada el ${fecha(s.entregado)}` : ""}</p>
+        <div>
+          <div class="panel">
+            <h2 style="margin-top:0">Cliente y moto</h2>
+            <p style="margin:0"><a href="/clientes/${s.cliente_id}"><strong>${s.cliente}</strong></a> ${s.telefono ? html`· <a href="tel:${s.telefono}">${s.telefono}</a>` : ""}</p>
+            <p class="suave">${[nombreMoto(s), s.color, s.placas ? `placas ${s.placas}` : ""].filter(Boolean).join(" · ")}</p>
+            <p class="suave" style="font-size:13px">Recibió ${s.recibio ?? "—"} el ${fecha(s.creado)}${s.entregado ? ` · entregada el ${fecha(s.entregado)}` : ""}</p>
+          </div>
+          <div class="panel" id="hoja">
+            <h2 style="margin-top:0">Hoja de servicio (PDF)</h2>
+            <form method="post" action="/servicios/${s.id}/hoja" target="_blank">
+              <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:14px;margin:0 0 10px">
+                <input type="checkbox" name="fotos" value="1" checked style="width:auto"> Incluir hasta 6 fotos</label>
+              <button type="submit">Generar hoja de servicio</button>
+            </form>
+            <p class="suave" style="font-size:13px">Usa lo que está guardado: motivo, trabajo realizado, refacciones, total y observaciones. Guarda los cambios antes de generarla.</p>
+            ${docs.results.map((d) => html`<p style="margin:6px 0"><a href="/documentos/${d.id}" target="_blank">${d.nombre}</a>
+              <span class="suave" style="font-size:13px">· ${d.quien ?? "—"}, ${fecha(d.creado)} · <a href="/documentos/${d.id}?descargar=1">Descargar</a></span></p>`)}
+          </div>
         </div>
         <div class="panel">
           <h2 style="margin-top:0">Servicio</h2>
@@ -277,19 +305,98 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
             </div>
             <div class="fila">
               <div><label for="km">Kilometraje</label><input id="km" name="km" value="${s.km ?? ""}" inputmode="numeric"></div>
-              <div><label for="presupuesto">Presupuesto</label><input id="presupuesto" name="presupuesto" value="${s.presupuesto ?? ""}"></div>
               <div><label for="fecha_promesa">Entrega prometida</label><input id="fecha_promesa" name="fecha_promesa" type="date" value="${s.fecha_promesa ?? ""}"></div>
+            </div>
+            <label for="trabajo_realizado">Trabajo realizado</label>
+            <textarea id="trabajo_realizado" name="trabajo_realizado" placeholder="Lo que se le hizo a la moto">${s.trabajo_realizado ?? ""}</textarea>
+            <label for="refacciones">Refacciones y materiales</label>
+            <textarea id="refacciones" name="refacciones" placeholder="Una por renglón: bujía NGK, aceite 20W50 1 L…">${s.refacciones ?? ""}</textarea>
+            <div class="fila">
+              <div><label for="presupuesto">Presupuesto</label><input id="presupuesto" name="presupuesto" value="${s.presupuesto ?? ""}"></div>
+              <div><label for="total">Total cobrado</label><input id="total" name="total" value="${s.total ?? ""}" placeholder="$"></div>
             </div>
             <div class="acciones"><button type="submit">Guardar cambios</button></div>
           </form>
         </div>
       </div>
+
+      <h2 id="observaciones">Observaciones del mecánico</h2>
+      <div class="panel">
+        <form method="post" action="/servicios/${s.id}/observaciones">
+          <label for="texto" style="margin-top:0">Nueva observación</label>
+          <textarea id="texto" name="texto" required placeholder="Lo que encontraste, lo que recomiendas, lo que falta…"></textarea>
+          <div class="acciones"><button type="submit">Guardar observación</button></div>
+        </form>
+        ${obs.results.map((o) => html`<div style="border-top:1px solid var(--borde);margin-top:14px;padding-top:10px">
+          <div class="suave" style="font-size:13px;display:flex;gap:10px;align-items:center">
+            <strong style="color:var(--txt)">${o.quien ?? "—"}</strong> ${fecha(o.creado)}
+            ${puedeBorrar(o.usuario_id) ? html`<form method="post" action="/observaciones/${o.id}/borrar" style="margin:0 0 0 auto" onsubmit="return confirm('¿Borrar esta observación?')"><button class="sec" style="padding:3px 8px;font-size:12px">Borrar</button></form>` : ""}
+          </div>
+          <div style="white-space:pre-wrap;margin-top:4px">${o.texto}</div>
+        </div>`)}
+      </div>
+
+      <h2 id="fotos">Fotos de la moto</h2>
+      <div class="panel">
+        <form method="post" action="/servicios/${s.id}/fotos" enctype="multipart/form-data" id="form-fotos">
+          <div class="fila">
+            <div><label for="archivos" style="margin-top:0">Fotos (puedes elegir varias)</label>
+              <input id="archivos" name="fotos" type="file" accept="image/*" multiple required></div>
+            <div><label for="nota" style="margin-top:0">Nota (opcional)</label>
+              <input id="nota" name="nota" placeholder="Antes de la reparación, pieza dañada…"></div>
+          </div>
+          <div class="acciones"><button type="submit" id="btn-fotos">Subir fotos</button><span class="suave" id="estado-fotos" role="status"></span></div>
+        </form>
+        <div class="galeria">
+          ${fotos.results.length === 0 ? html`<p class="suave">Aún no hay fotos.</p>` : ""}
+          ${fotos.results.map((f) => html`<figure>
+            <a href="/fotos/${f.id}" target="_blank"><img src="/fotos/${f.id}" alt="${f.nota ?? `Foto del servicio #${s.id}`}" loading="lazy"></a>
+            <figcaption>${f.nota ? html`${f.nota}<br>` : ""}<span class="suave">${f.quien ?? "—"} · ${fecha(f.creado)}</span>
+              ${puedeBorrar(f.usuario_id) ? html`<form method="post" action="/fotos/${f.id}/borrar" style="display:inline" onsubmit="return confirm('¿Borrar esta foto?')"><button class="sec" style="padding:2px 7px;font-size:12px;margin-left:4px">Borrar</button></form>` : ""}
+            </figcaption>
+          </figure>`)}
+        </div>
+      </div>
+      <script>${raw(JS_FOTOS)}</script>
+
       <h2>Historial</h2>
       <div class="panel tabla"><table><tbody>
         ${movs.results.map((b) => html`<tr><td style="white-space:nowrap" class="suave">${fecha(b.fecha)}</td><td>${b.quien ?? "—"}</td><td>${b.accion}${b.detalle ? html` <span class="suave">· ${b.detalle}</span>` : ""}</td></tr>`)}
       </tbody></table></div>`,
   });
 }
+
+/** Reduce las fotos del celular (a 1600 px, JPEG) antes de subirlas para que suban rápido. */
+const JS_FOTOS = `
+(function(){
+  var form = document.getElementById('form-fotos');
+  if (!form || !window.fetch || !window.createImageBitmap) return;
+  var estado = document.getElementById('estado-fotos'), btn = document.getElementById('btn-fotos');
+  function reducir(file){
+    return createImageBitmap(file).then(function(img){
+      var max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+      var cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      return new Promise(function(ok){ cv.toBlob(function(b){ ok(b || file); }, 'image/jpeg', 0.85); });
+    }).catch(function(){ return file; });
+  }
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var files = Array.prototype.slice.call(form.querySelector('input[type=file]').files);
+    if (!files.length) return;
+    btn.disabled = true; estado.textContent = 'Preparando ' + files.length + ' foto(s)…';
+    Promise.all(files.map(reducir)).then(function(blobs){
+      var fd = new FormData();
+      blobs.forEach(function(b, i){ fd.append('fotos', b, (files[i].name || 'foto').replace(/\\.[^.]+$/, '') + (b.type === 'image/jpeg' ? '.jpg' : '')); });
+      fd.append('nota', form.querySelector('[name=nota]').value);
+      estado.textContent = 'Subiendo…';
+      return fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
+    }).then(function(r){ if (!r.ok) throw new Error(); return r.json(); })
+      .then(function(d){ location.assign(d.ir); })
+      .catch(function(){ btn.disabled = false; estado.textContent = 'No se pudieron subir. Revisa tu conexión y vuelve a intentar.'; });
+  });
+})();
+`;
 
 async function cambiarEstado(c: Ctx, id: number, anterior: string, nuevo: Estado, clienteId: number) {
   await c.env.DB.prepare(
@@ -307,18 +414,26 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   const f = await formulario(c.req);
   if (!f.motivo) return redirigir(conMensaje(`/servicios/${id}`, "El motivo no puede ir vacío.", "err"));
   const mecanicoId = Number(f.mecanico_id) || null;
-  const nuevos = { motivo: f.motivo, km: opc(f.km), presupuesto: opc(f.presupuesto), fecha_promesa: opc(f.fecha_promesa) };
+  const nuevos = {
+    motivo: f.motivo, km: opc(f.km), presupuesto: opc(f.presupuesto), fecha_promesa: opc(f.fecha_promesa),
+    trabajo_realizado: opc(f.trabajo_realizado), refacciones: opc(f.refacciones), total: opc(f.total),
+  };
   await c.env.DB.prepare(
-    "UPDATE servicios SET motivo = ?, mecanico_id = ?, km = ?, presupuesto = ?, fecha_promesa = ?, actualizado = datetime('now') WHERE id = ?",
-  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, id).run();
+    `UPDATE servicios SET motivo = ?, mecanico_id = ?, km = ?, presupuesto = ?, fecha_promesa = ?,
+       trabajo_realizado = ?, refacciones = ?, total = ?, actualizado = datetime('now') WHERE id = ?`,
+  ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.trabajo_realizado, nuevos.refacciones, nuevos.total, id).run();
 
   if (mecanicoId !== s.mecanico_id) {
     const m = mecanicoId ? await c.env.DB.prepare("SELECT nombre FROM usuarios WHERE id = ?").bind(mecanicoId).first<{ nombre: string }>() : null;
     await registrar(c.env, c.usuario, m ? `asignó a ${m.nombre}` : "quitó al mecánico", { servicio_id: id, cliente_id: s.cliente_id });
   }
-  const cambios = (["motivo", "km", "presupuesto", "fecha_promesa"] as const).filter((k) => (s[k] ?? null) !== nuevos[k]);
+  const campos = ["motivo", "km", "presupuesto", "fecha_promesa", "trabajo_realizado", "refacciones", "total"] as const;
+  const cambios = campos.filter((k) => (s[k] ?? null) !== nuevos[k]);
   if (cambios.length) {
-    const nombres = { motivo: "motivo", km: "kilometraje", presupuesto: "presupuesto", fecha_promesa: "fecha prometida" };
+    const nombres = {
+      motivo: "motivo", km: "kilometraje", presupuesto: "presupuesto", fecha_promesa: "fecha prometida",
+      trabajo_realizado: "trabajo realizado", refacciones: "refacciones", total: "total",
+    };
     await registrar(c.env, c.usuario, "editó el servicio", { servicio_id: id, cliente_id: s.cliente_id, detalle: cambios.map((k) => nombres[k]).join(", ") });
   }
   if (esEstado(f.estado) && f.estado !== s.estado) await cambiarEstado(c, id, s.estado, f.estado, s.cliente_id);

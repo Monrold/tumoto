@@ -4,6 +4,7 @@ import { noEncontrado, redirigir, type Ctx } from "./util.ts";
 import { cuenta, login, logout, paginaLogin, setup } from "./rutas/sesion.ts";
 import { bitacora, crearMecanico, editarMecanico, listaMecanicos } from "./rutas/mecanicos.ts";
 import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rutas/clientes.ts";
+import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
 import { actualizarServicio, apiEstado, crearServicio, detalleServicio, nuevoServicio, tablero } from "./rutas/servicios.ts";
 
 type Handler = (c: Ctx) => Promise<Response>;
@@ -14,6 +15,13 @@ const rutas: [string, string, Handler][] = [
   ["GET", "/servicios/:id", detalleServicio],
   ["POST", "/servicios/:id", actualizarServicio],
   ["POST", "/api/servicios/:id/estado", apiEstado],
+  ["POST", "/servicios/:id/observaciones", agregarObservacion],
+  ["POST", "/observaciones/:id/borrar", borrarObservacion],
+  ["POST", "/servicios/:id/fotos", subirFotos],
+  ["GET", "/fotos/:id", verFoto],
+  ["POST", "/fotos/:id/borrar", borrarFoto],
+  ["POST", "/servicios/:id/hoja", generarHoja],
+  ["GET", "/documentos/:id", verDocumento],
   ["GET", "/clientes", listaClientes],
   ["GET", "/clientes/:id", expediente],
   ["POST", "/clientes/:id", actualizarCliente],

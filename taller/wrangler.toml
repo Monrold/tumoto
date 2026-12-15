@@ -11,5 +11,10 @@ database_name = "tumoto-taller"
 database_id = "PEGAR-AQUI-EL-ID-DE-D1"
 migrations_dir = "migrations"
 
+# Fotos y PDFs. Crea el bucket con:  npx wrangler r2 bucket create tumoto-taller-archivos
+[[r2_buckets]]
+binding = "ARCHIVOS"
+bucket_name = "tumoto-taller-archivos"
+
 # Secretos (NO van en este archivo, el repo es público):
 #   npx wrangler secret put SETUP_KEY   -> clave de un solo uso para crear la cuenta de admin en /setup

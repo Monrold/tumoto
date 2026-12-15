@@ -101,6 +101,10 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta .t3{font-size:12px;color:var(--suave);margin-top:6px;display:flex;justify-content:space-between;gap:6px}
 .tarjeta.arrastrando{opacity:.4}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
+.galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:16px}
+.galeria figure{margin:0}
+.galeria img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;border:1px solid var(--borde);display:block}
+.galeria figcaption{font-size:13px;margin-top:4px}
 .vacia{color:var(--suave);font-size:13px;text-align:center;padding:16px 4px}
 @media (hover:hover) and (pointer:fine){.tarjeta select.movil{display:none}}
 @media (max-width:640px){header.top{gap:8px 12px;padding:10px 12px}header.top .marca{flex:1}header.top nav{order:3;flex-basis:100%;flex-wrap:nowrap;overflow-x:auto}main{padding:12px}h1{font-size:19px}.col{flex-basis:82vw}}
