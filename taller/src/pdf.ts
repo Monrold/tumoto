@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from "pdf-lib";
 import { TALLER } from "./taller.ts";
+import { LOGO_PNG_BASE64 } from "./logo.ts";
 
 export interface DatosHoja {
   folio: number;
@@ -106,16 +107,20 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   pag.drawRectangle({ x: 0, y: ALTO - ALTO_FRANJA, width: ANCHO, height: ALTO_FRANJA, color: NEGRO_FONDO });
   pag.drawRectangle({ x: 0, y: ALTO - ALTO_FRANJA - 4, width: ANCHO, height: 4, color: AMARILLO });
   y = ALTO - 36;
-  const [n1, ...resto] = TALLER.nombre.split(" ");
-  const n2 = resto.join(" ");
-  texto(n1 + " ", M, { tam: 20, fuente: negrita, color: rgb(1, 1, 1) });
-  texto(n2, M + negrita.widthOfTextAtSize(limpio(n1 + " "), 20), { tam: 20, fuente: negrita, color: AMARILLO });
+  const logo = await pdf.embedPng(Uint8Array.from(atob(LOGO_PNG_BASE64), (ch) => ch.charCodeAt(0)));
+  const altoLogo = 46;
+  const anchoLogo = (logo.width / logo.height) * altoLogo;
+  pag.drawImage(logo, { x: M, y: ALTO - 12 - altoLogo, width: anchoLogo, height: altoLogo });
+  pag.drawText("CUSTOM", { x: M + anchoLogo + 8, y: ALTO - 52, size: 13, font: negrita, color: AMARILLO });
   const folio = `Hoja de servicio #${d.folio}`;
   pag.drawText(folio, { x: ANCHO - M - negrita.widthOfTextAtSize(folio, 13), y: y + 4, size: 13, font: negrita, color: AMARILLO });
+  // Dirección y horario a la derecha, bajo el folio
   y -= 16;
   for (const l of [TALLER.direccion, [TALLER.telefono, TALLER.horario].filter(Boolean).join(" · ")].filter(Boolean)) {
-    texto(l, M, { tam: 8.5, color: rgb(0.8, 0.8, 0.82) });
-    y -= 11;
+    const t = limpio(l);
+    const tam = 7.5;
+    pag.drawText(t, { x: ANCHO - M - normal.widthOfTextAtSize(t, tam), y, size: tam, font: normal, color: rgb(0.8, 0.8, 0.82) });
+    y -= 10;
   }
   y = ALTO - ALTO_FRANJA - 10;
 

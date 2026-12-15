@@ -1,4 +1,5 @@
 import type { Env } from "./types.ts";
+import { LOGO_SVG } from "./logo.ts";
 import { usuarioDeSesion } from "./auth.ts";
 import { noEncontrado, redirigir, type Ctx } from "./util.ts";
 import { cuenta, login, logout, paginaLogin, setup } from "./rutas/sesion.ts";
@@ -65,6 +66,9 @@ export default {
       if (origen && origen !== url.origin) return new Response("Origen no permitido", { status: 403 });
     }
 
+    if (url.pathname === "/logo.svg") {
+      return new Response(LOGO_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
+    }
     if (url.pathname === "/login") {
       if (metodo === "POST") return login(env, req);
       if (await usuarioDeSesion(env, req)) return redirigir("/");

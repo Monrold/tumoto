@@ -57,8 +57,10 @@ const CSS = `
 body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acento2)}
 header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:#000;border-bottom:3px solid var(--acento);flex-wrap:wrap}
-header.top .marca{font-weight:700;color:var(--txt);text-decoration:none;font-size:17px}
+header.top .marca{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--txt);text-decoration:none;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+header.top .marca img{height:34px;width:auto;display:block}
 header.top .marca span{color:var(--acento)}
+.logo-login{display:block;width:220px;max-width:70%;margin:0 auto 6px}
 header.top nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
 header.top nav a{color:var(--suave);text-decoration:none;padding:6px 10px;border-radius:6px}
 header.top nav a.activo,header.top nav a:hover{color:var(--txt);background:var(--panel2)}
@@ -116,7 +118,7 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
     html`<a href="${href}" class="${opts.activo === id ? "activo" : ""}">${txt}</a>`;
   const cabecera = u
     ? html`<header class="top">
-        <a class="marca" href="/">Tu Moto <span>Custom</span> · Taller</a>
+        <a class="marca" href="/" aria-label="Tu Moto Custom · Taller, ir al tablero"><img src="/logo.svg" alt=""><span>Custom · Taller</span></a>
         <nav>
           ${link("/", "Tablero", "tablero")}
           ${link("/clientes", "Clientes", "clientes")}
@@ -134,6 +136,7 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="/logo.svg">
 <title>${opts.titulo} · Taller Tu Moto Custom</title>
 <style>${raw(CSS)}</style>
 </head>
