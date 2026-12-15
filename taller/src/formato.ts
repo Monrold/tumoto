@@ -90,12 +90,20 @@ const casilla = (name: string, texto: string, marcado: boolean) =>
   html`<label class="casilla"><input type="checkbox" name="${name}" value="1" ${marcado ? "checked" : ""}> ${texto}</label>`;
 
 export function camposRecepcion(v: Partial<Recepcion> = {}) {
+  return html`${camposTipo(v)}${camposEstado(v)}`;
+}
+
+export function camposTipo(v: Partial<Recepcion> = {}) {
   const tipos = lista(v.tipo);
-  const fun = lista(v.funcionamiento);
   return html`<fieldset class="grupo"><legend>Tipo de servicio</legend>
       <div class="casillas">${TIPOS.map((t) => casilla(`tipo_${t.id}`, t.nombre, tipos.includes(t.id)))}</div>
-    </fieldset>
-    <fieldset class="grupo"><legend>Funcionamiento de la moto al recibirla <span class="suave">(marca lo que sí funciona)</span></legend>
+    </fieldset>`;
+}
+
+/** Cómo llega la moto: funcionamiento, gasolina y estética. */
+export function camposEstado(v: Partial<Recepcion> = {}) {
+  const fun = lista(v.funcionamiento);
+  return html`<fieldset class="grupo"><legend>Funcionamiento de la moto al recibirla <span class="suave">(marca lo que sí funciona)</span></legend>
       <div class="casillas">${FUNCIONAMIENTO.map((x) => casilla(`fun_${x.id}`, x.nombre, fun.includes(x.id)))}</div>
     </fieldset>
     <div class="fila">
@@ -124,10 +132,11 @@ export function camposRefacciones(filas: Refaccion[]) {
       </tbody></table></div>`;
 }
 
-export function camposRepuve(v: Partial<Repuve> & { niv?: string | null; placas?: string | null }) {
+/** conNiv = false cuando el NIV ya se pide en los datos de la moto (al recibirla). */
+export function camposRepuve(v: Partial<Repuve> & { niv?: string | null; placas?: string | null }, conNiv = true) {
   return html`<div class="fila">
       <div><label for="repuve_estatus">Estatus en REPUVE</label><input id="repuve_estatus" name="repuve_estatus" value="${v.repuve_estatus ?? ""}" placeholder="Sin reporte de robo"></div>
-      <div><label for="niv">NIV</label><input id="niv" name="niv" value="${v.niv ?? ""}"></div>
+      ${conNiv ? html`<div><label for="niv">NIV</label><input id="niv" name="niv" value="${v.niv ?? ""}"></div>` : ""}
     </div>
     <div class="fila">
       <div><label for="repuve_fecha">Fecha de la consulta</label><input id="repuve_fecha" name="repuve_fecha" type="date" value="${v.repuve_fecha ?? ""}"></div>

@@ -1,12 +1,54 @@
 import { fecha } from "../html.ts";
+import type { Env } from "../types.ts";
 import { hojaDeServicio } from "../pdf.ts";
 import { lista, refacciones } from "../formato.ts";
 import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
 import { nombreMoto } from "./clientes.ts";
 
 const TIPOS_FOTO: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" };
+const TIPOS_VIDEO: Record<string, string> = { "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm", "video/3gpp": "3gp" };
 const MAX_FOTO = 15 * 1024 * 1024;
+/** Cloudflare acepta envíos de hasta 100 MB; dejamos margen para el resto del formulario. */
+export const MAX_VIDEO = 95 * 1024 * 1024;
 const MAX_FOTOS_POR_ENVIO = 20;
+
+export const esVideo = (tipo: string | null | undefined) => !!tipo && tipo.startsWith("video/");
+
+/** Guarda fotos y videos de un servicio en R2. Devuelve cuántos se guardaron y cuáles se rechazaron. */
+export type Etapa = "recepcion" | "servicio";
+export const ETAPAS: Record<Etapa, string> = { recepcion: "cómo llegó la moto", servicio: "el servicio realizado" };
+
+export async function guardarArchivos(c: Ctx, s: { id: number; cliente_id: number }, archivos: File[], nota: string | null, etapa: Etapa) {
+  let fotos = 0, videos = 0;
+  const rechazadas: string[] = [];
+  for (const a of archivos) {
+    const video = a.type in TIPOS_VIDEO;
+    const ext = TIPOS_FOTO[a.type] ?? TIPOS_VIDEO[a.type];
+    if (!ext || a.size > (video ? MAX_VIDEO : MAX_FOTO)) {
+      rechazadas.push(a.name);
+      continue;
+    }
+    const key = `servicios/${s.id}/${crypto.randomUUID()}.${ext}`;
+    await c.env.ARCHIVOS.put(key, a.stream(), { httpMetadata: { contentType: a.type } });
+    await c.env.DB.prepare("INSERT INTO fotos (servicio_id, usuario_id, r2_key, tipo, tamano, nota, etapa) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(s.id, c.usuario.id, key, a.type, a.size, nota, etapa)
+      .run();
+    if (video) videos++;
+    else fotos++;
+  }
+  if (fotos || videos) {
+    await c.env.DB.prepare("UPDATE servicios SET actualizado = datetime('now') WHERE id = ?").bind(s.id).run();
+    await registrar(c.env, c.usuario, `subió ${cuantos(fotos, videos)} de ${ETAPAS[etapa]}`, { servicio_id: s.id, cliente_id: s.cliente_id, detalle: nota });
+  }
+  return { fotos, videos, rechazadas };
+}
+
+export function cuantos(fotos: number, videos: number): string {
+  return [fotos ? `${fotos} foto${fotos === 1 ? "" : "s"}` : "", videos ? `${videos} video${videos === 1 ? "" : "s"}` : ""].filter(Boolean).join(" y ");
+}
+
+export const MSG_RECHAZADOS = (n: number) =>
+  `No se pudieron subir ${n} archivo(s): fotos JPG, PNG, WebP o HEIC de hasta 15 MB, o videos MP4/MOV de hasta 95 MB (más o menos 1 minuto).`;
 
 async function servicioBase(c: Ctx) {
   return c.env.DB.prepare("SELECT id, cliente_id FROM servicios WHERE id = ?").bind(Number(c.params.id)).first<{ id: number; cliente_id: number }>();
@@ -41,54 +83,55 @@ export async function subirFotos(c: Ctx): Promise<Response> {
   const nota = String(fd.get("nota") ?? "").trim() || null;
   const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
   const volver = `/servicios/${s.id}`;
-  if (!archivos.length) return redirigir(conMensaje(volver, "Elige al menos una foto.", "err") + "#fotos");
-  if (archivos.length > MAX_FOTOS_POR_ENVIO) return redirigir(conMensaje(volver, `Sube máximo ${MAX_FOTOS_POR_ENVIO} fotos a la vez.`, "err") + "#fotos");
-  let subidas = 0;
-  const rechazadas: string[] = [];
-  for (const a of archivos) {
-    const ext = TIPOS_FOTO[a.type];
-    if (!ext || a.size > MAX_FOTO) {
-      rechazadas.push(a.name);
-      continue;
-    }
-    const key = `servicios/${s.id}/${crypto.randomUUID()}.${ext}`;
-    await c.env.ARCHIVOS.put(key, a.stream(), { httpMetadata: { contentType: a.type } });
-    await c.env.DB.prepare("INSERT INTO fotos (servicio_id, usuario_id, r2_key, tipo, tamano, nota) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(s.id, c.usuario.id, key, a.type, a.size, nota)
-      .run();
-    subidas++;
-  }
-  if (subidas) {
-    await c.env.DB.prepare("UPDATE servicios SET actualizado = datetime('now') WHERE id = ?").bind(s.id).run();
-    await registrar(c.env, c.usuario, `subió ${subidas} foto${subidas === 1 ? "" : "s"}`, { servicio_id: s.id, cliente_id: s.cliente_id, detalle: nota });
-  }
-  const msg = rechazadas.length
-    ? conMensaje(volver, `No se pudieron subir ${rechazadas.length} archivo(s): solo fotos JPG, PNG, WebP o HEIC de hasta 15 MB.`, "err")
-    : conMensaje(volver, `${subidas} foto${subidas === 1 ? "" : "s"} guardada${subidas === 1 ? "" : "s"}.`);
-  // Si la subida viene por JavaScript, contestamos a dónde ir.
-  if (c.req.headers.get("X-Requested-With") === "fetch") return Response.json({ ir: msg + "#fotos" });
-  return redirigir(msg + "#fotos");
+  const ancla = fd.get("etapa") === "recepcion" ? "fotos-recepcion" : "fotos-servicio";
+  const porFetch = c.req.headers.get("X-Requested-With") === "fetch";
+  if (!archivos.length) return redirigir(conMensaje(volver, "Elige al menos una foto o video.", "err") + "#" + ancla);
+  if (archivos.length > MAX_FOTOS_POR_ENVIO) return redirigir(conMensaje(volver, `Sube máximo ${MAX_FOTOS_POR_ENVIO} archivos a la vez.`, "err") + "#" + ancla);
+  const etapa: Etapa = fd.get("etapa") === "recepcion" ? "recepcion" : "servicio";
+  const r = await guardarArchivos(c, s, archivos, nota, etapa);
+  // Si la subida viene por JavaScript (un archivo a la vez), contestamos el resultado.
+  if (porFetch) return Response.json({ ok: r.rechazadas.length === 0, fotos: r.fotos, videos: r.videos });
+  const msg = r.rechazadas.length
+    ? conMensaje(volver, MSG_RECHAZADOS(r.rechazadas.length), "err")
+    : conMensaje(volver, `Se guardaron ${cuantos(r.fotos, r.videos)}.`);
+  return redirigir(msg + "#" + ancla);
 }
 
 export async function verFoto(c: Ctx): Promise<Response> {
   const f = await c.env.DB.prepare("SELECT r2_key, tipo FROM fotos WHERE id = ?").bind(Number(c.params.id)).first<{ r2_key: string; tipo: string }>();
   if (!f) return noEncontrado();
-  const obj = await c.env.ARCHIVOS.get(f.r2_key);
+  return servirArchivo(c.env, c.req, f.r2_key, f.tipo);
+}
+
+/** Sirve un archivo de R2. Los videos necesitan "Range" para poder adelantarlos (y para que el iPhone los reproduzca). */
+export async function servirArchivo(env: Env, req: Request, key: string, tipo: string): Promise<Response> {
+  const pideRango = req.headers.has("Range");
+  const obj = await env.ARCHIVOS.get(key, pideRango ? { range: req.headers } : undefined);
   if (!obj) return noEncontrado();
-  return new Response(obj.body, {
-    headers: { "Content-Type": f.tipo, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+  const headers = new Headers({
+    "Content-Type": tipo, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes",
   });
+  const rango = obj.range as { offset?: number; length?: number } | undefined;
+  if (pideRango && rango && "body" in obj) {
+    const inicio = rango.offset ?? 0;
+    const largo = rango.length ?? obj.size - inicio;
+    headers.set("Content-Range", `bytes ${inicio}-${inicio + largo - 1}/${obj.size}`);
+    headers.set("Content-Length", String(largo));
+    return new Response(obj.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(obj.size));
+  return new Response("body" in obj ? obj.body : null, { headers });
 }
 
 export async function borrarFoto(c: Ctx): Promise<Response> {
-  const f = await c.env.DB.prepare("SELECT f.id, f.r2_key, f.usuario_id, f.servicio_id, s.cliente_id FROM fotos f JOIN servicios s ON s.id = f.servicio_id WHERE f.id = ?")
-    .bind(Number(c.params.id)).first<{ id: number; r2_key: string; usuario_id: number; servicio_id: number; cliente_id: number }>();
+  const f = await c.env.DB.prepare("SELECT f.id, f.r2_key, f.usuario_id, f.servicio_id, f.etapa, s.cliente_id FROM fotos f JOIN servicios s ON s.id = f.servicio_id WHERE f.id = ?")
+    .bind(Number(c.params.id)).first<{ id: number; r2_key: string; usuario_id: number; servicio_id: number; etapa: string; cliente_id: number }>();
   if (!f) return noEncontrado();
   if (c.usuario.rol !== "admin" && c.usuario.id !== f.usuario_id) return prohibido();
   await c.env.ARCHIVOS.delete(f.r2_key);
   await c.env.DB.prepare("DELETE FROM fotos WHERE id = ?").bind(f.id).run();
-  await registrar(c.env, c.usuario, "borró una foto", { servicio_id: f.servicio_id, cliente_id: f.cliente_id });
-  return redirigir(`/servicios/${f.servicio_id}#fotos`);
+  await registrar(c.env, c.usuario, "borró una foto o video", { servicio_id: f.servicio_id, cliente_id: f.cliente_id });
+  return redirigir(`/servicios/${f.servicio_id}#fotos-${f.etapa === "recepcion" ? "recepcion" : "servicio"}`);
 }
 
 export async function generarHoja(c: Ctx): Promise<Response> {

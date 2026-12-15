@@ -23,3 +23,14 @@ test("contraseñas: hash y verificación", async () => {
   assert.ok(await verificarPassword("supersecreta", hash, salt));
   assert.ok(!(await verificarPassword("otra-cosa", hash, salt)));
 });
+
+test("número de WhatsApp y mensaje al cliente", async () => {
+  const { numeroWhatsApp, mensajeCliente } = await import("../src/rutas/compartir.ts");
+  assert.equal(numeroWhatsApp("55 1234 5678"), "525512345678");
+  assert.equal(numeroWhatsApp("+52 1 55 1234 5678"), "525512345678");
+  assert.equal(numeroWhatsApp("123"), null);
+  const m = mensajeCliente({ nombre: "Juan Pérez", moto: "Italika FT150", enlace: "https://x/c/abc", lista: true });
+  assert.match(m, /Qué onda, Juan!/);
+  assert.match(m, /Italika FT150/);
+  assert.match(m, /quedó lista/);
+});
