@@ -1,5 +1,7 @@
 export interface Env {
   DB: D1Database;
+  /** Fotos de las motos y PDFs generados. */
+  ARCHIVOS: R2Bucket;
   /** Clave de un solo uso para crear la primera cuenta de admin en /setup. */
   SETUP_KEY?: string;
 }

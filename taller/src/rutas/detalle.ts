@@ -1,0 +1,162 @@
+import { fecha } from "../html.ts";
+import { hojaDeServicio } from "../pdf.ts";
+import { nombreEstado } from "../types.ts";
+import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
+import { nombreMoto } from "./clientes.ts";
+
+const TIPOS_FOTO: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" };
+const MAX_FOTO = 15 * 1024 * 1024;
+const MAX_FOTOS_POR_ENVIO = 20;
+
+async function servicioBase(c: Ctx) {
+  return c.env.DB.prepare("SELECT id, cliente_id FROM servicios WHERE id = ?").bind(Number(c.params.id)).first<{ id: number; cliente_id: number }>();
+}
+
+export async function agregarObservacion(c: Ctx): Promise<Response> {
+  const s = await servicioBase(c);
+  if (!s) return noEncontrado();
+  const f = await formulario(c.req);
+  const volver = `/servicios/${s.id}#observaciones`;
+  if (!f.texto) return redirigir(conMensaje(volver, "Escribe la observación.", "err"));
+  await c.env.DB.prepare("INSERT INTO observaciones (servicio_id, usuario_id, texto) VALUES (?, ?, ?)").bind(s.id, c.usuario.id, f.texto).run();
+  await c.env.DB.prepare("UPDATE servicios SET actualizado = datetime('now') WHERE id = ?").bind(s.id).run();
+  await registrar(c.env, c.usuario, "agregó una observación", { servicio_id: s.id, cliente_id: s.cliente_id, detalle: f.texto.slice(0, 120) });
+  return redirigir(conMensaje(`/servicios/${s.id}`, "Observación guardada.") + "#observaciones");
+}
+
+export async function borrarObservacion(c: Ctx): Promise<Response> {
+  const o = await c.env.DB.prepare("SELECT o.id, o.usuario_id, o.servicio_id, s.cliente_id FROM observaciones o JOIN servicios s ON s.id = o.servicio_id WHERE o.id = ?")
+    .bind(Number(c.params.id)).first<{ id: number; usuario_id: number; servicio_id: number; cliente_id: number }>();
+  if (!o) return noEncontrado();
+  if (c.usuario.rol !== "admin" && c.usuario.id !== o.usuario_id) return prohibido();
+  await c.env.DB.prepare("DELETE FROM observaciones WHERE id = ?").bind(o.id).run();
+  await registrar(c.env, c.usuario, "borró una observación", { servicio_id: o.servicio_id, cliente_id: o.cliente_id });
+  return redirigir(`/servicios/${o.servicio_id}#observaciones`);
+}
+
+export async function subirFotos(c: Ctx): Promise<Response> {
+  const s = await servicioBase(c);
+  if (!s) return noEncontrado();
+  const fd = await c.req.formData();
+  const nota = String(fd.get("nota") ?? "").trim() || null;
+  const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
+  const volver = `/servicios/${s.id}`;
+  if (!archivos.length) return redirigir(conMensaje(volver, "Elige al menos una foto.", "err") + "#fotos");
+  if (archivos.length > MAX_FOTOS_POR_ENVIO) return redirigir(conMensaje(volver, `Sube máximo ${MAX_FOTOS_POR_ENVIO} fotos a la vez.`, "err") + "#fotos");
+  let subidas = 0;
+  const rechazadas: string[] = [];
+  for (const a of archivos) {
+    const ext = TIPOS_FOTO[a.type];
+    if (!ext || a.size > MAX_FOTO) {
+      rechazadas.push(a.name);
+      continue;
+    }
+    const key = `servicios/${s.id}/${crypto.randomUUID()}.${ext}`;
+    await c.env.ARCHIVOS.put(key, a.stream(), { httpMetadata: { contentType: a.type } });
+    await c.env.DB.prepare("INSERT INTO fotos (servicio_id, usuario_id, r2_key, tipo, tamano, nota) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(s.id, c.usuario.id, key, a.type, a.size, nota)
+      .run();
+    subidas++;
+  }
+  if (subidas) {
+    await c.env.DB.prepare("UPDATE servicios SET actualizado = datetime('now') WHERE id = ?").bind(s.id).run();
+    await registrar(c.env, c.usuario, `subió ${subidas} foto${subidas === 1 ? "" : "s"}`, { servicio_id: s.id, cliente_id: s.cliente_id, detalle: nota });
+  }
+  const msg = rechazadas.length
+    ? conMensaje(volver, `No se pudieron subir ${rechazadas.length} archivo(s): solo fotos JPG, PNG, WebP o HEIC de hasta 15 MB.`, "err")
+    : conMensaje(volver, `${subidas} foto${subidas === 1 ? "" : "s"} guardada${subidas === 1 ? "" : "s"}.`);
+  // Si la subida viene por JavaScript, contestamos a dónde ir.
+  if (c.req.headers.get("X-Requested-With") === "fetch") return Response.json({ ir: msg + "#fotos" });
+  return redirigir(msg + "#fotos");
+}
+
+export async function verFoto(c: Ctx): Promise<Response> {
+  const f = await c.env.DB.prepare("SELECT r2_key, tipo FROM fotos WHERE id = ?").bind(Number(c.params.id)).first<{ r2_key: string; tipo: string }>();
+  if (!f) return noEncontrado();
+  const obj = await c.env.ARCHIVOS.get(f.r2_key);
+  if (!obj) return noEncontrado();
+  return new Response(obj.body, {
+    headers: { "Content-Type": f.tipo, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+  });
+}
+
+export async function borrarFoto(c: Ctx): Promise<Response> {
+  const f = await c.env.DB.prepare("SELECT f.id, f.r2_key, f.usuario_id, f.servicio_id, s.cliente_id FROM fotos f JOIN servicios s ON s.id = f.servicio_id WHERE f.id = ?")
+    .bind(Number(c.params.id)).first<{ id: number; r2_key: string; usuario_id: number; servicio_id: number; cliente_id: number }>();
+  if (!f) return noEncontrado();
+  if (c.usuario.rol !== "admin" && c.usuario.id !== f.usuario_id) return prohibido();
+  await c.env.ARCHIVOS.delete(f.r2_key);
+  await c.env.DB.prepare("DELETE FROM fotos WHERE id = ?").bind(f.id).run();
+  await registrar(c.env, c.usuario, "borró una foto", { servicio_id: f.servicio_id, cliente_id: f.cliente_id });
+  return redirigir(`/servicios/${f.servicio_id}#fotos`);
+}
+
+export async function generarHoja(c: Ctx): Promise<Response> {
+  const id = Number(c.params.id);
+  const s = await c.env.DB.prepare(
+    `SELECT s.*, cl.nombre AS cliente, cl.telefono, m.marca, m.modelo, m.anio, m.placas, m.color, u.nombre AS mecanico
+     FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id
+     LEFT JOIN usuarios u ON u.id = s.mecanico_id WHERE s.id = ?`,
+  ).bind(id).first<Record<string, string | null> & { id: number; cliente_id: number }>();
+  if (!s) return noEncontrado();
+  const f = await formulario(c.req);
+  const conFotos = f.fotos === "1";
+  const [obs, fotos] = await Promise.all([
+    c.env.DB.prepare("SELECT o.texto, o.creado, u.nombre AS quien FROM observaciones o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.servicio_id = ? ORDER BY o.id")
+      .bind(id).all<{ texto: string; creado: string; quien: string | null }>(),
+    conFotos
+      ? c.env.DB.prepare("SELECT r2_key, tipo FROM fotos WHERE servicio_id = ? AND tipo IN ('image/jpeg','image/png') ORDER BY id DESC LIMIT 6").bind(id).all<{ r2_key: string; tipo: string }>()
+      : Promise.resolve({ results: [] as { r2_key: string; tipo: string }[] }),
+  ]);
+  const bytesFotos = [];
+  for (const ft of fotos.results) {
+    const obj = await c.env.ARCHIVOS.get(ft.r2_key);
+    if (obj) bytesFotos.push({ bytes: await obj.arrayBuffer(), tipo: ft.tipo });
+  }
+  const soloFecha = (v: string | null) => (v ? fecha(v).split(",")[0] : "");
+  const pdf = await hojaDeServicio({
+    folio: s.id,
+    fechaIngreso: soloFecha(s.creado),
+    fechaEntrega: s.entregado ? soloFecha(s.entregado) : null,
+    estado: nombreEstado(s.estado ?? ""),
+    cliente: s.cliente ?? "",
+    telefono: s.telefono,
+    moto: nombreMoto(s as never),
+    placas: s.placas,
+    color: s.color,
+    km: s.km,
+    mecanico: s.mecanico,
+    motivo: s.motivo ?? "",
+    trabajo: s.trabajo_realizado,
+    refacciones: s.refacciones,
+    presupuesto: s.presupuesto,
+    total: s.total,
+    observaciones: obs.results.map((o) => ({ fecha: fecha(o.creado), quien: o.quien ?? "-", texto: o.texto })),
+    fotos: bytesFotos,
+    generadoPor: c.usuario.nombre,
+    generado: fecha(new Date().toISOString()),
+  });
+  const hoy = new Date().toISOString().slice(0, 10);
+  const nombre = `Hoja de servicio ${s.id} - ${s.cliente} - ${hoy}.pdf`.replace(/[\\/:*?"<>|]/g, "");
+  const key = `servicios/${id}/hoja-${crypto.randomUUID()}.pdf`;
+  await c.env.ARCHIVOS.put(key, pdf, { httpMetadata: { contentType: "application/pdf" } });
+  const r = await c.env.DB.prepare("INSERT INTO documentos (servicio_id, usuario_id, tipo, nombre, r2_key) VALUES (?, ?, 'hoja_servicio', ?, ?)")
+    .bind(id, c.usuario.id, nombre, key).run();
+  await registrar(c.env, c.usuario, "generó la hoja de servicio (PDF)", { servicio_id: id, cliente_id: s.cliente_id });
+  return redirigir(`/documentos/${r.meta.last_row_id}`);
+}
+
+export async function verDocumento(c: Ctx): Promise<Response> {
+  const d = await c.env.DB.prepare("SELECT nombre, r2_key FROM documentos WHERE id = ?").bind(Number(c.params.id)).first<{ nombre: string; r2_key: string }>();
+  if (!d) return noEncontrado();
+  const obj = await c.env.ARCHIVOS.get(d.r2_key);
+  if (!obj) return noEncontrado();
+  const descargar = c.url.searchParams.get("descargar") === "1";
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `${descargar ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(d.nombre)}`,
+      "Cache-Control": "private, max-age=3600",
+    },
+  });
+}
