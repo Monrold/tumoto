@@ -125,7 +125,7 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     <label style="margin-bottom:6px">Fotos y videos de cómo llega la moto</label>
     ${botonArchivos("fotos-recepcion", false)}
     <p class="suave" style="font-size:13px;margin:4px 0 0">Puedes elegir varios. Videos de hasta 1 minuto aprox. (95 MB).</p>
-    <details class="grupo"><summary style="cursor:pointer"><strong>Refacciones</strong> <span class="suave">(opcional: si ya se saben desde ahora; el importe se puede llenar después)</span></summary>
+    <details class="grupo"><summary style="cursor:pointer"><strong>Cobro desglosado: refacciones y mano de obra</strong> <span class="suave">(opcional: si ya se sabe desde ahora; el importe se puede llenar después)</span></summary>
       ${camposRefacciones([])}
     </details>
     <h2>Estatus de la moto en REPUVE</h2>
@@ -379,7 +379,7 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
             </div>
             <label for="trabajo_realizado">Trabajo realizado</label>
             <textarea id="trabajo_realizado" name="trabajo_realizado" placeholder="Lo que se le hizo a la moto">${s.trabajo_realizado ?? ""}</textarea>
-            <label>Refacciones utilizadas</label>
+            <label>Cobro desglosado: refacciones y mano de obra</label>
             ${camposRefacciones(refacciones(s.refacciones_json, s.refacciones))}
             <div class="fila">
               <div><label for="presupuesto">Presupuesto</label><input id="presupuesto" name="presupuesto" value="${s.presupuesto ?? ""}"></div>

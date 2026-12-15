@@ -118,7 +118,8 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 label.casilla{display:flex;align-items:center;gap:6px;color:var(--txt);font-size:14px;margin:4px 0;cursor:pointer}
 label.casilla input{width:18px;height:18px;accent-color:var(--acento)}
 table.refacciones td{padding:3px}
-table.refacciones input{padding:6px 8px}
+table.refacciones input,table.refacciones select{padding:6px 5px}
+table.refacciones select{font-size:14px}
 .vacia{color:var(--suave);font-size:13px;text-align:center;padding:16px 4px}
 @media (hover:hover) and (pointer:fine){.tarjeta select.movil{display:none}}
 @media (max-width:640px){header.top{gap:8px 12px;padding:10px 12px}header.top .marca{flex:1}header.top nav{order:3;flex-basis:100%;flex-wrap:nowrap;overflow-x:auto}main{padding:12px}h1{font-size:19px}.col{flex-basis:82vw}}

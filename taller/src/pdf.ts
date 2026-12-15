@@ -182,7 +182,7 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   filas.forEach((r, i) => {
     const y = R.y0 + i * R.paso + 13;
     escribir(r.cant, R.cant[0] + 3, y, R.cant[1] - 6, 9);
-    escribir(r.desc, R.desc[0] + 3, y, R.desc[1] - 6, 9);
+    escribir(r.tipo === "mo" ? `M.O.: ${r.desc}` : r.desc, R.desc[0] + 3, y, R.desc[1] - 6, 9);
     if (r.importe) {
       const t = ajustar(r.importe.startsWith("$") ? r.importe : `$${r.importe}`, normal, 9, R.importe[1] - 6);
       hoja.drawText(t, { x: R.importe[0] + R.importe[1] - 4 - normal.widthOfTextAtSize(t, 9), y: ALTO - y, size: 9, font: normal, color: AZUL_TINTA });
@@ -276,7 +276,7 @@ async function continuacion(
   }
   if (extra.refacciones) {
     seccion("Refacciones utilizadas");
-    for (const r of extra.refacciones) parrafo([r.cant && `${r.cant} ×`, r.desc, r.importe && `- $${r.importe.replace(/^\$/, "")}`].filter(Boolean).join(" "));
+    for (const r of extra.refacciones) parrafo([r.cant && `${r.cant} ×`, r.tipo === "mo" ? `Mano de obra: ${r.desc}` : r.desc, r.importe && `- $${r.importe.replace(/^\$/, "")}`].filter(Boolean).join(" "));
   }
   if (d.observaciones.length) {
     seccion("Observaciones del mecánico");
