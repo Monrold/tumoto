@@ -1,4 +1,4 @@
-import { html } from "./html.ts";
+import { html, raw } from "./html.ts";
 import { opc } from "./util.ts";
 
 /** Campos de la hoja de servicio oficial de Tu Moto Taller. */
@@ -32,11 +32,18 @@ export const GASOLINA = [
 
 export const RENGLONES_REFACCIONES = 10;
 
+/** Un renglón de lo cobrado: una refacción o mano de obra. */
 export interface Refaccion {
   cant: string;
   desc: string;
   importe: string;
+  tipo?: "ref" | "mo";
 }
+
+export const CONCEPTOS = [
+  { id: "ref", nombre: "Refacción" },
+  { id: "mo", nombre: "Mano de obra" },
+] as const;
 
 export interface Recepcion {
   tipo: string | null;
@@ -63,7 +70,8 @@ export function leerRecepcion(f: Record<string, string>): Recepcion {
 export function leerRefacciones(f: Record<string, string>): string | null {
   const filas: Refaccion[] = [];
   for (let i = 0; i < RENGLONES_REFACCIONES; i++) {
-    const r = { cant: f[`ref_cant_${i}`] ?? "", desc: f[`ref_desc_${i}`] ?? "", importe: f[`ref_importe_${i}`] ?? "" };
+    const r: Refaccion = { cant: f[`ref_cant_${i}`] ?? "", desc: f[`ref_desc_${i}`] ?? "", importe: f[`ref_importe_${i}`] ?? "" };
+    if (f[`ref_tipo_${i}`] === "mo") r.tipo = "mo";
     if (r.cant || r.desc || r.importe) filas.push(r);
   }
   return filas.length ? JSON.stringify(filas) : null;
@@ -73,7 +81,8 @@ export function refacciones(json: string | null | undefined, textoViejo?: string
   if (json) {
     try {
       const v = JSON.parse(json);
-      if (Array.isArray(v)) return v.map((r) => ({ cant: String(r.cant ?? ""), desc: String(r.desc ?? ""), importe: String(r.importe ?? "") }));
+      if (Array.isArray(v))
+        return v.map((r) => ({ cant: String(r.cant ?? ""), desc: String(r.desc ?? ""), importe: String(r.importe ?? ""), ...(r.tipo === "mo" ? { tipo: "mo" as const } : {}) }));
     } catch {
       /* ignorar */
     }
@@ -116,21 +125,57 @@ export function camposEstado(v: Partial<Recepcion> = {}) {
     </div>`;
 }
 
+/** Tabla de todo lo cobrado (refacciones y mano de obra), con la suma. */
 export function camposRefacciones(filas: Refaccion[]) {
-  const n = Math.max(RENGLONES_REFACCIONES, filas.length);
-  return html`<div class="tabla"><table class="refacciones">
-      <thead><tr><th style="width:70px">Cant.</th><th>Descripción</th><th style="width:110px">Importe</th></tr></thead>
+  return html`<div class="tabla"><table class="refacciones" id="tabla-cobro">
+      <thead><tr><th style="width:134px">Concepto</th><th style="width:52px">Cant.</th><th>Descripción</th><th style="width:92px">Importe</th></tr></thead>
       <tbody>
-      ${Array.from({ length: Math.min(n, RENGLONES_REFACCIONES) }, (_, i) => {
+      ${Array.from({ length: RENGLONES_REFACCIONES }, (_, i) => {
         const r = filas[i] ?? { cant: "", desc: "", importe: "" };
         return html`<tr>
+          <td><select name="ref_tipo_${i}" aria-label="Concepto renglón ${i + 1}">
+            ${CONCEPTOS.map((c) => html`<option value="${c.id}" ${(r.tipo ?? "ref") === c.id ? "selected" : ""}>${c.nombre}</option>`)}
+          </select></td>
           <td><input name="ref_cant_${i}" value="${r.cant}" inputmode="numeric" aria-label="Cantidad renglón ${i + 1}"></td>
           <td><input name="ref_desc_${i}" value="${r.desc}" aria-label="Descripción renglón ${i + 1}"></td>
           <td><input name="ref_importe_${i}" value="${r.importe}" inputmode="decimal" aria-label="Importe renglón ${i + 1}" placeholder="$"></td>
         </tr>`;
       })}
-      </tbody></table></div>`;
+      </tbody></table></div>
+    <p class="suave" id="suma-cobro" style="text-align:right;margin:6px 0 0"></p>
+    <script>${raw(JS_SUMA)}</script>`;
 }
+
+/** Suma los importes; si el "Total cobrado" está vacío (o lo llenamos nosotros), lo actualiza. */
+const JS_SUMA = `
+(function(){
+  var tabla = document.getElementById('tabla-cobro'), suma = document.getElementById('suma-cobro');
+  if (!tabla) return;
+  // El campo "Total cobrado" va después de la tabla: lo buscamos cuando ya existe.
+  var total = null, auto = false;
+  function campoTotal(){
+    if (!total && (total = document.getElementById('total'))) {
+      auto = !total.value;
+      total.addEventListener('input', function(){ auto = !total.value; });
+    }
+    return total;
+  }
+  function num(v){ v = (v || '').replace(/[$\\s,]/g, ''); return v ? Number(v) : NaN; }
+  function fmt(n){ return '$' + n.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+  function calcular(){
+    var ref = 0, mo = 0;
+    for (var i = 0; i < ${RENGLONES_REFACCIONES}; i++) {
+      var imp = num((tabla.querySelector('[name=ref_importe_' + i + ']') || {}).value);
+      if (isNaN(imp)) continue;
+      if ((tabla.querySelector('[name=ref_tipo_' + i + ']') || {}).value === 'mo') mo += imp; else ref += imp;
+    }
+    suma.textContent = (ref || mo) ? 'Refacciones ' + fmt(ref) + ' · Mano de obra ' + fmt(mo) + ' · Suma ' + fmt(ref + mo) : '';
+    if (campoTotal() && auto && (ref || mo)) total.value = fmt(ref + mo);
+  }
+  tabla.addEventListener('input', calcular); tabla.addEventListener('change', calcular);
+  document.addEventListener('DOMContentLoaded', calcular);
+})();
+`;
 
 /** conNiv = false cuando el NIV ya se pide en los datos de la moto (al recibirla). */
 export function camposRepuve(v: Partial<Repuve> & { niv?: string | null; placas?: string | null }, conNiv = true) {
