@@ -1,0 +1,20 @@
+name = "tumoto-taller"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Base de datos (clientes, motos, servicios, mecánicos, bitácora).
+# Crea la base con:  npx wrangler d1 create tumoto-taller
+# (ya creada en la cuenta de Luis)
+[[d1_databases]]
+binding = "DB"
+database_name = "tumoto-taller"
+database_id = "fc6a2e07-9480-4551-b5f1-0839fd14284c"
+migrations_dir = "migrations"
+
+# Fotos y PDFs. Crea el bucket con:  npx wrangler r2 bucket create tumoto-taller-archivos
+[[r2_buckets]]
+binding = "ARCHIVOS"
+bucket_name = "tumoto-taller-archivos"
+
+# Secretos (NO van en este archivo, el repo es público):
+#   npx wrangler secret put SETUP_KEY   -> clave de un solo uso para crear la cuenta de admin en /setup

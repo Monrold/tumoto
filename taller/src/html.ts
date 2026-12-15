@@ -1,0 +1,157 @@
+import type { Usuario } from "./types.ts";
+
+/** Texto seguro para meter en HTML. */
+export function esc(v: unknown): string {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Marca HTML ya escapado para que no se escape otra vez. */
+export class Raw {
+  v: string;
+  constructor(v: string) {
+    this.v = v;
+  }
+  toString() {
+    return this.v;
+  }
+}
+export const raw = (v: string) => new Raw(v);
+
+/** Plantilla: escapa todo lo interpolado salvo Raw y arreglos de Raw. */
+export function html(strings: TemplateStringsArray, ...vals: unknown[]): Raw {
+  let out = strings[0];
+  vals.forEach((v, i) => {
+    out += valor(v) + strings[i + 1];
+  });
+  return new Raw(out);
+}
+
+function valor(v: unknown): string {
+  if (v instanceof Raw) return v.v;
+  if (Array.isArray(v)) return v.map(valor).join("");
+  if (v === null || v === undefined || v === false) return "";
+  return esc(v);
+}
+
+export function fecha(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-MX", {
+    timeZone: "America/Mexico_City",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const CSS = `
+:root{--bg:#0b0b0c;--panel:#161618;--panel2:#202023;--borde:#33333a;--txt:#f4f4f5;--suave:#a1a1aa;--acento:#facc15;--acento2:#fde047;--ok:#22c55e;--err:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--acento2)}
+header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:#000;border-bottom:3px solid var(--acento);flex-wrap:wrap}
+header.top .marca{font-weight:700;color:var(--txt);text-decoration:none;font-size:17px}
+header.top .marca span{color:var(--acento)}
+header.top nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+header.top nav a{color:var(--suave);text-decoration:none;padding:6px 10px;border-radius:6px}
+header.top nav a.activo,header.top nav a:hover{color:var(--txt);background:var(--panel2)}
+header.top .yo{color:var(--suave);font-size:13px;display:flex;gap:10px;align-items:center}
+main{padding:16px;max-width:1100px;margin:0 auto}
+main.ancho{max-width:none}
+h1{font-size:22px;margin:4px 0 16px}
+h2{font-size:17px;margin:20px 0 10px}
+.panel{background:var(--panel);border:1px solid var(--borde);border-radius:10px;padding:16px;margin-bottom:16px}
+label{display:block;font-size:13px;color:var(--suave);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:9px 10px;border-radius:7px;border:1px solid var(--borde);background:#141417;color:var(--txt);font:inherit}
+textarea{min-height:80px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acento);outline-offset:0;border-color:transparent}
+button,.btn{display:inline-block;padding:9px 14px;border-radius:7px;border:1px solid var(--acento);background:var(--acento);color:#111;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+button.sec,.btn.sec{background:transparent;color:var(--txt);border-color:var(--borde)}
+button.peligro{background:transparent;color:var(--err);border-color:var(--err)}
+button:focus-visible,.btn:focus-visible,a:focus-visible{outline:2px solid var(--acento2);outline-offset:2px}
+.fila{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
+.acciones{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.aviso{padding:10px 12px;border-radius:7px;margin-bottom:14px;background:#3b1414;border:1px solid var(--err)}
+.aviso.ok{background:#12301c;border-color:var(--ok)}
+.suave{color:var(--suave)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--borde);vertical-align:top}
+th{color:var(--suave);font-weight:500;font-size:13px}
+.tabla{overflow-x:auto}
+.etq{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--panel2);border:1px solid var(--borde);color:var(--suave)}
+.etq.admin{color:var(--acento2);border-color:var(--acento)}
+.login{max-width:360px;margin:10vh auto}
+/* Kanban */
+.tablero{display:flex;gap:12px;overflow-x:auto;padding-bottom:12px;align-items:flex-start}
+.col{flex:0 0 270px;background:var(--panel);border:1px solid var(--borde);border-radius:10px;display:flex;flex-direction:column;max-height:calc(100vh - 150px)}
+.col h3{margin:0;padding:10px 12px;font-size:14px;display:flex;justify-content:space-between;border-bottom:1px solid var(--borde)}
+.col .lista{padding:8px;overflow-y:auto;min-height:80px;flex:1}
+.col.sobre{outline:2px dashed var(--acento);outline-offset:-4px}
+.tarjeta{display:block;background:var(--panel2);border:1px solid var(--borde);border-radius:8px;padding:10px;margin-bottom:8px;color:var(--txt);text-decoration:none;cursor:grab}
+.tarjeta:hover{border-color:var(--acento)}
+.tarjeta .t1{font-weight:600}
+.tarjeta .t2{font-size:13px;color:var(--suave);margin-top:2px}
+.tarjeta .t3{font-size:12px;color:var(--suave);margin-top:6px;display:flex;justify-content:space-between;gap:6px}
+.tarjeta.arrastrando{opacity:.4}
+.tarjeta select{margin-top:8px;padding:5px;font-size:13px}
+.galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:16px}
+.galeria figure{margin:0}
+.galeria img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;border:1px solid var(--borde);display:block}
+.galeria figcaption{font-size:13px;margin-top:4px}
+.vacia{color:var(--suave);font-size:13px;text-align:center;padding:16px 4px}
+@media (hover:hover) and (pointer:fine){.tarjeta select.movil{display:none}}
+@media (max-width:640px){header.top{gap:8px 12px;padding:10px 12px}header.top .marca{flex:1}header.top nav{order:3;flex-basis:100%;flex-wrap:nowrap;overflow-x:auto}main{padding:12px}h1{font-size:19px}.col{flex-basis:82vw}}
+`;
+
+export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?: string; ancho?: boolean; cuerpo: Raw }): Response {
+  const u = opts.usuario;
+  const link = (href: string, txt: string, id: string) =>
+    html`<a href="${href}" class="${opts.activo === id ? "activo" : ""}">${txt}</a>`;
+  const cabecera = u
+    ? html`<header class="top">
+        <a class="marca" href="/">Tu Moto <span>Custom</span> · Taller</a>
+        <nav>
+          ${link("/", "Tablero", "tablero")}
+          ${link("/clientes", "Clientes", "clientes")}
+          ${u.rol === "admin" ? [link("/mecanicos", "Mecánicos", "mecanicos"), link("/bitacora", "Bitácora", "bitacora")] : ""}
+        </nav>
+        <div class="yo">
+          <a href="/cuenta">${u.nombre}</a>
+          <form method="post" action="/logout" style="margin:0"><button class="sec" style="padding:5px 10px">Salir</button></form>
+        </div>
+      </header>`
+    : "";
+  const doc = html`<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>${opts.titulo} · Taller Tu Moto Custom</title>
+<style>${raw(CSS)}</style>
+</head>
+<body>
+${cabecera}
+<main class="${opts.ancho ? "ancho" : ""}">${opts.cuerpo}</main>
+</body>
+</html>`;
+  return new Response(doc.v, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "same-origin",
+    },
+  });
+}
+
+export function aviso(msg: string | null | undefined, ok = false): Raw | string {
+  return msg ? html`<div class="aviso ${ok ? "ok" : ""}" role="${ok ? "status" : "alert"}">${msg}</div>` : "";
+}
