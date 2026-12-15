@@ -7,6 +7,7 @@ import { bitacora, crearMecanico, editarMecanico, listaMecanicos } from "./rutas
 import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rutas/clientes.ts";
 import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
 import { mandarWhatsApp, vistaCliente } from "./rutas/compartir.ts";
+import { apiLlave, apiNotificaciones, apiPrueba, apiQuitar, apiSuscribir, archivoPwa, revisarAtrasos } from "./rutas/avisos.ts";
 import { actualizarServicio, apiEstado, crearServicio, detalleServicio, nuevoServicio, tablero } from "./rutas/servicios.ts";
 
 type Handler = (c: Ctx) => Promise<Response>;
@@ -35,6 +36,11 @@ const rutas: [string, string, Handler][] = [
   ["POST", "/mecanicos/:id", editarMecanico],
   ["GET", "/bitacora", bitacora],
   ["GET", "/cuenta", cuenta],
+  ["GET", "/api/push/llave", apiLlave],
+  ["POST", "/api/push/suscribir", apiSuscribir],
+  ["POST", "/api/push/quitar", apiQuitar],
+  ["POST", "/api/push/prueba", apiPrueba],
+  ["GET", "/api/notificaciones", apiNotificaciones],
   ["POST", "/cuenta", cuenta],
 ];
 
@@ -58,7 +64,7 @@ export function encontrarRuta(metodo: string, ruta: string): { h: Handler; param
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ejecucion: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const metodo = req.method === "HEAD" ? "GET" : req.method;
 
@@ -68,6 +74,8 @@ export default {
       if (origen && origen !== url.origin) return new Response("Origen no permitido", { status: 403 });
     }
 
+    const pwa = metodo === "GET" ? archivoPwa(url.pathname) : null;
+    if (pwa) return pwa;
     if (url.pathname === "/logo.svg") {
       return new Response(LOGO_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
     }
@@ -89,6 +97,11 @@ export default {
     }
     const r = encontrarRuta(metodo, url.pathname === "/" ? "/" : url.pathname);
     if (!r) return noEncontrado();
-    return r.h({ env, req, url, usuario, params: r.params });
+    return r.h({ env, req, url, usuario, params: r.params, espera: (p) => ejecucion.waitUntil(p.catch((e) => console.error(e))) });
+  },
+
+  /** Cron (ver wrangler.toml): avisos de entregas atrasadas. */
+  async scheduled(_evento: ScheduledController, env: Env, ejecucion: ExecutionContext): Promise<void> {
+    ejecucion.waitUntil(revisarAtrasos(env));
   },
 } satisfies ExportedHandler<Env>;

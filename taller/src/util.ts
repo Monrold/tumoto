@@ -55,4 +55,6 @@ export interface Ctx {
   url: URL;
   usuario: Usuario;
   params: Record<string, string>;
+  /** Trabajo que sigue después de contestar (p. ej. mandar avisos al celular). */
+  espera: (p: Promise<unknown>) => void;
 }

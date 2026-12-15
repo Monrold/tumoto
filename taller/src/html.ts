@@ -129,6 +129,8 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta .t1{font-weight:600}
 .tarjeta .t2{font-size:13px;color:var(--suave);margin-top:2px}
 .tarjeta .t3{font-size:12px;color:var(--suave);margin-top:6px;display:flex;justify-content:space-between;gap:6px}
+.aviso-push{display:flex;gap:10px;align-items:center;background:var(--panel2);border:1px solid var(--acento);border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:14px}
+.aviso-push button{margin-left:auto;padding:2px 8px}
 .tarjeta .tarde{color:var(--err);font-weight:600}
 .tarjeta.arrastrando{opacity:.4}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
@@ -152,6 +154,21 @@ table.refacciones select{font-size:14px}
 .vacia{color:var(--suave);font-size:13px;text-align:center;padding:16px 4px}
 @media (hover:hover) and (pointer:fine){.tarjeta select.movil{display:none}}
 @media (max-width:640px){header.top{gap:8px 12px;padding:10px 12px}header.top .marca{flex:1}header.top nav{order:3;flex-basis:100%;flex-wrap:nowrap;overflow-x:auto}main{padding:12px}h1{font-size:19px}.col{flex-basis:82vw}}
+`;
+
+/** Registra el service worker y, si no se han activado los avisos en este celular, lo sugiere. */
+const JS_PWA = `
+(function(){
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('/sw.js').catch(function(){});
+  if (!('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'default') return;
+  if (location.pathname === '/cuenta' || localStorage.getItem('avisos-cerrado')) return;
+  var main = document.querySelector('main'); if (!main) return;
+  var d = document.createElement('div'); d.className = 'aviso-push';
+  d.innerHTML = '🔔 <a href="/cuenta#avisos">Activa los avisos en este celular</a> para enterarte cuando llega o sale una moto. <button type="button" class="sec" aria-label="Cerrar">✕</button>';
+  d.querySelector('button').onclick = function(){ localStorage.setItem('avisos-cerrado', '1'); d.remove(); };
+  main.insertBefore(d, main.firstChild);
+})();
 `;
 
 export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?: string; ancho?: boolean; cuerpo: Raw }): Response {
@@ -179,12 +196,18 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="/logo.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icono-192.png">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Taller Tu Moto">
 <title>${opts.titulo} · Taller Tu Moto Custom</title>
 <style>${raw(CSS)}</style>
 </head>
 <body>
 ${cabecera}
 <main class="${opts.ancho ? "ancho" : ""}">${opts.cuerpo}</main>
+${u ? html`<script>${raw(JS_PWA)}</script>` : ""}
 </body>
 </html>`;
   return new Response(doc.v, {

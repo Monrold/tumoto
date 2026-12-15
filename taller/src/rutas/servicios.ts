@@ -2,6 +2,7 @@ import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } fr
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
 import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
+import { destinatarios, notificar } from "../push.ts";
 import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS, type Etapa } from "./detalle.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
@@ -265,6 +266,7 @@ export async function crearServicio(c: Ctx): Promise<Response> {
     .run();
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
+  c.espera(avisarMotoNueva(c, id, mecanicoId));
   // Sin JavaScript, las fotos/videos llegan junto con el formulario.
   const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
   const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, null, "recepcion") : null;
@@ -530,6 +532,46 @@ const JS_ARCHIVOS = `
 })();
 `;
 
+async function datosAviso(c: Ctx, id: number) {
+  return c.env.DB.prepare(
+    `SELECT s.id, s.motivo, s.mecanico_id, cl.nombre AS cliente, m.marca, m.modelo FROM servicios s
+     JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id WHERE s.id = ?`,
+  ).bind(id).first<{ id: number; motivo: string; mecanico_id: number | null; cliente: string; marca: string | null; modelo: string | null }>();
+}
+
+async function avisarMotoNueva(c: Ctx, id: number, mecanicoId: number | null) {
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  const para = await destinatarios(c.env, { excepto: c.usuario.id, ademas: [mecanicoId] });
+  await notificar(c.env, para, {
+    titulo: `🏍️ Llegó una moto: ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · ${s.motivo}${mecanicoId ? "" : " · sin mecánico asignado"}`,
+    url: `/servicios/${id}`,
+  });
+}
+
+async function avisarAsignacion(c: Ctx, id: number, mecanicoId: number) {
+  if (mecanicoId === c.usuario.id) return;
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  await notificar(c.env, [mecanicoId], {
+    titulo: `🔧 Te asignaron la ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · ${s.motivo} (asignó ${c.usuario.nombre})`,
+    url: `/servicios/${id}`,
+  });
+}
+
+async function avisarLista(c: Ctx, id: number) {
+  const s = await datosAviso(c, id);
+  if (!s) return;
+  const para = await destinatarios(c.env, { soloAdmins: true, excepto: c.usuario.id });
+  await notificar(c.env, para, {
+    titulo: `✅ Lista para entregar: ${nombreMoto(s) || "moto"} #${id}`,
+    cuerpo: `${s.cliente} · la marcó ${c.usuario.nombre}`,
+    url: `/servicios/${id}`,
+  });
+}
+
 async function cambiarEstado(c: Ctx, id: number, anterior: string, nuevo: Estado, clienteId: number) {
   await c.env.DB.prepare(
     `UPDATE servicios SET estado = ?1, actualizado = datetime('now'),
@@ -538,6 +580,7 @@ async function cambiarEstado(c: Ctx, id: number, anterior: string, nuevo: Estado
      WHERE id = ?2`,
   ).bind(nuevo, id, ahoraLocal()).run();
   await registrar(c.env, c.usuario, `movió a "${nombreEstado(nuevo)}"`, { servicio_id: id, cliente_id: clienteId, detalle: `antes: ${nombreEstado(anterior)}` });
+  if (nuevo === "lista") c.espera(avisarLista(c, id));
 }
 
 export async function actualizarServicio(c: Ctx): Promise<Response> {
@@ -561,6 +604,8 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   ).bind(nuevos.motivo, mecanicoId, nuevos.km, nuevos.presupuesto, nuevos.fecha_promesa, nuevos.hora_promesa, nuevos.entrada, nuevos.salida, nuevos.trabajo_realizado, nuevos.total,
     nuevos.tipo, nuevos.funcionamiento, nuevos.gasolina, nuevos.estetica, nuevos.refacciones_json,
     nuevos.repuve_estatus, nuevos.repuve_fecha, nuevos.repuve_folio, id).run();
+  if (nuevos.fecha_promesa !== s.fecha_promesa || nuevos.hora_promesa !== s.hora_promesa)
+    await c.env.DB.prepare("UPDATE servicios SET aviso_tarde = 0 WHERE id = ?").bind(id).run();
   const niv = opc(f.niv)?.toUpperCase() ?? null;
   const moto = await c.env.DB.prepare("SELECT niv FROM motos WHERE id = ?").bind(s.moto_id).first<{ niv: string | null }>();
   if ((moto?.niv ?? null) !== niv) await c.env.DB.prepare("UPDATE motos SET niv = ? WHERE id = ?").bind(niv, s.moto_id).run();
@@ -568,6 +613,7 @@ export async function actualizarServicio(c: Ctx): Promise<Response> {
   if (mecanicoId !== s.mecanico_id) {
     const m = mecanicoId ? await c.env.DB.prepare("SELECT nombre FROM usuarios WHERE id = ?").bind(mecanicoId).first<{ nombre: string }>() : null;
     await registrar(c.env, c.usuario, m ? `asignó a ${m.nombre}` : "quitó al mecánico", { servicio_id: id, cliente_id: s.cliente_id });
+    if (mecanicoId) c.espera(avisarAsignacion(c, id, mecanicoId));
   }
   const campos = [
     "motivo", "km", "presupuesto", "fecha_promesa", "hora_promesa", "entrada", "salida", "trabajo_realizado", "total", "tipo", "funcionamiento", "gasolina", "estetica",
