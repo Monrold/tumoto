@@ -34,3 +34,4 @@ export function esEstado(v: unknown): v is Estado {
 export function nombreEstado(id: string): string {
   return ESTADOS.find((e) => e.id === id)?.nombre ?? id;
 }
+

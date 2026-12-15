@@ -2,8 +2,8 @@ import { aviso, fecha, html, pagina } from "../html.ts";
 import { nombreEstado } from "../types.ts";
 import { conMensaje, formulario, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
 
-export interface Cliente { id: number; nombre: string; telefono: string | null; email: string | null; notas: string | null; drive_folder_id: string | null; creado: string }
-export interface Moto { id: number; cliente_id: number; marca: string | null; modelo: string | null; anio: string | null; placas: string | null; color: string | null }
+export interface Cliente { id: number; nombre: string; telefono: string | null; telefono2: string | null; direccion: string | null; email: string | null; notas: string | null; drive_folder_id: string | null; creado: string }
+export interface Moto { id: number; cliente_id: number; marca: string | null; modelo: string | null; anio: string | null; placas: string | null; color: string | null; niv: string | null }
 
 export function nombreMoto(m: Partial<Moto>): string {
   const t = [m.marca, m.modelo, m.anio].filter(Boolean).join(" ");
@@ -106,7 +106,9 @@ export async function expediente(c: Ctx): Promise<Response> {
           <form method="post" action="/clientes/${cl.id}">
             <label for="nombre">Nombre</label><input id="nombre" name="nombre" value="${cl.nombre}" required>
             <label for="telefono">Teléfono / WhatsApp</label><input id="telefono" name="telefono" type="tel" value="${cl.telefono ?? ""}">
+            <label for="telefono2">Otro celular</label><input id="telefono2" name="telefono2" type="tel" value="${cl.telefono2 ?? ""}">
             <label for="email">Correo</label><input id="email" name="email" type="email" value="${cl.email ?? ""}">
+            <label for="direccion">Dirección</label><input id="direccion" name="direccion" value="${cl.direccion ?? ""}">
             <label for="notas">Notas</label><textarea id="notas" name="notas">${cl.notas ?? ""}</textarea>
             <p class="suave" style="font-size:13px">Cliente desde ${fecha(cl.creado)}</p>
             <div class="acciones"><button type="submit">Guardar datos</button></div>
@@ -115,7 +117,7 @@ export async function expediente(c: Ctx): Promise<Response> {
         <div class="panel">
           <h2 style="margin-top:0">Motos</h2>
           ${motos.results.map((m) => html`<p style="margin:0 0 8px"><strong>${nombreMoto(m)}</strong>
-            <span class="suave">${[m.color, m.placas ? `placas ${m.placas}` : ""].filter(Boolean).join(" · ")}</span></p>`)}
+            <span class="suave">${[m.color, m.placas ? `placas ${m.placas}` : "", m.niv ? `NIV ${m.niv}` : ""].filter(Boolean).join(" · ")}</span></p>`)}
           <h2>Agregar moto</h2>
           <form method="post" action="/clientes/${cl.id}/motos">
             ${camposMoto()}
@@ -143,6 +145,7 @@ export function camposMoto(prefijo = ""): ReturnType<typeof html> {
     <div><label for="${id("anio")}">Año</label><input id="${id("anio")}" name="anio" inputmode="numeric"></div>
     <div><label for="${id("color")}">Color</label><input id="${id("color")}" name="color"></div>
     <div><label for="${id("placas")}">Placas</label><input id="${id("placas")}" name="placas"></div>
+    <div><label for="${id("niv")}">NIV (opcional)</label><input id="${id("niv")}" name="niv"></div>
   </div>`;
 }
 
@@ -150,8 +153,8 @@ export async function actualizarCliente(c: Ctx): Promise<Response> {
   const id = Number(c.params.id);
   const f = await formulario(c.req);
   if (!f.nombre) return redirigir(conMensaje(`/clientes/${id}`, "El nombre no puede ir vacío.", "err"));
-  const r = await c.env.DB.prepare("UPDATE clientes SET nombre = ?, telefono = ?, email = ?, notas = ? WHERE id = ?")
-    .bind(f.nombre, opc(f.telefono), opc(f.email), opc(f.notas), id)
+  const r = await c.env.DB.prepare("UPDATE clientes SET nombre = ?, telefono = ?, telefono2 = ?, email = ?, direccion = ?, notas = ? WHERE id = ?")
+    .bind(f.nombre, opc(f.telefono), opc(f.telefono2), opc(f.email), opc(f.direccion), opc(f.notas), id)
     .run();
   if (!r.meta.changes) return noEncontrado();
   await registrar(c.env, c.usuario, "actualizó datos del cliente", { cliente_id: id, detalle: f.nombre });
@@ -170,8 +173,8 @@ export async function agregarMoto(c: Ctx): Promise<Response> {
 }
 
 export async function insertarMoto(c: Ctx, clienteId: number, f: Record<string, string>): Promise<number> {
-  const r = await c.env.DB.prepare("INSERT INTO motos (cliente_id, marca, modelo, anio, placas, color) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(clienteId, opc(f.marca), opc(f.modelo), opc(f.anio), opc(f.placas)?.toUpperCase() ?? null, opc(f.color))
+  const r = await c.env.DB.prepare("INSERT INTO motos (cliente_id, marca, modelo, anio, placas, color, niv) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(clienteId, opc(f.marca), opc(f.modelo), opc(f.anio), opc(f.placas)?.toUpperCase() ?? null, opc(f.color), opc(f.niv)?.toUpperCase() ?? null)
     .run();
   return Number(r.meta.last_row_id);
 }

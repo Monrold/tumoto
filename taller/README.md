@@ -44,7 +44,7 @@ Recomendado: ponerle un dominio propio (por ejemplo `taller.tumotocustom.com`) d
 
 ## Hoja de servicio
 
-Los datos del taller que salen en el PDF (dirección, teléfono, horario, texto de garantía) están en `src/taller.ts`.
+La hoja de servicio usa la plantilla oficial del taller (`src/plantilla-hoja-servicio.pdf`) y llena sus campos encima. Las posiciones de cada campo están en `src/pdf.ts` (constante `P`).
 El PDF se genera desde el detalle del servicio, se guarda en R2 y queda listado en la tarjeta. Incluye hasta 6 fotos.
 
 ## Roles
