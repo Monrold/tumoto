@@ -105,7 +105,8 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:16px}
 .galeria figure{margin:0}
-.galeria img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;border:1px solid var(--borde);display:block}
+.galeria img,.galeria video{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:7px;border:1px solid var(--borde);display:block}
+.galeria video{background:#000}
 .galeria figcaption{font-size:13px;margin-top:4px}
 .grupo{border:1px solid var(--borde);border-radius:8px;padding:8px 12px 12px;margin:12px 0 0}
 .grupo legend{font-size:13px;color:var(--suave);padding:0 4px}

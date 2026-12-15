@@ -1,7 +1,8 @@
 import { aviso, fecha, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
-import { conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
-import { camposRecepcion, camposRefacciones, camposRepuve, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
+import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
+import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
+import { esVideo, guardarArchivos, MAX_VIDEO, MSG_RECHAZADOS } from "./detalle.ts";
 import { buscarClientes, camposMoto, insertarMoto, nombreMoto, type Cliente, type Moto } from "./clientes.ts";
 
 interface TarjetaFila {
@@ -45,7 +46,7 @@ export async function tablero(c: Ctx): Promise<Response> {
           <div class="t2">${s.cliente}</div>
           <div class="t2">${s.motivo.length > 80 ? s.motivo.slice(0, 80) + "…" : s.motivo}</div>
           <div class="t3"><span>#${s.id} · ${s.mecanico ?? "Sin mecánico"}</span><span>${diasEnTaller(s.creado)}</span></div>
-          ${s.nfotos || s.nobs ? html`<div class="t3"><span>${[s.nfotos ? `${s.nfotos} foto${s.nfotos === 1 ? "" : "s"}` : "", s.nobs ? `${s.nobs} obs.` : ""].filter(Boolean).join(" · ")}</span></div>` : ""}
+          ${s.nfotos || s.nobs ? html`<div class="t3"><span>${[s.nfotos ? `${s.nfotos} archivo${s.nfotos === 1 ? "" : "s"}` : "", s.nobs ? `${s.nobs} obs.` : ""].filter(Boolean).join(" · ")}</span></div>` : ""}
           <select class="movil" aria-label="Mover servicio #${s.id}" data-id="${s.id}">${opciones(s.estado)}</select>
         </a>`)}
       </div>
@@ -107,7 +108,7 @@ async function mecanicosActivos(c: Ctx) {
 }
 
 function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number) {
-  return html`${camposRecepcion()}
+  return html`${camposTipo()}
     <label for="motivo">¿Qué pide el cliente? / Falla reportada</label>
     <textarea id="motivo" name="motivo" required placeholder="Afinación completa, revisar ruido en motor…"></textarea>
     <div class="fila">
@@ -118,7 +119,18 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
         <option value="">Sin asignar</option>
         ${mecanicos.map((m) => html`<option value="${m.id}" ${m.id === yo ? "selected" : ""}>${m.nombre}</option>`)}
       </select></div>
-    </div>`;
+    </div>
+    <h2>Estado de la moto</h2>
+    ${camposEstado()}
+    <label for="fotos-recepcion">Fotos y videos de cómo llega la moto</label>
+    <input id="fotos-recepcion" name="fotos" type="file" accept="image/*,video/*" multiple>
+    <p class="suave" style="font-size:13px;margin:4px 0 0">Puedes elegir varios. Videos de hasta 1 minuto aprox. (95 MB).</p>
+    <details class="grupo"><summary style="cursor:pointer"><strong>Refacciones</strong> <span class="suave">(opcional: si ya se saben desde ahora; el importe se puede llenar después)</span></summary>
+      ${camposRefacciones([])}
+    </details>
+    <h2>Estatus de la moto en REPUVE</h2>
+    ${camposRepuve({}, false)}
+    <p class="suave" style="font-size:13px;margin:4px 0 0">El NIV se anota en los datos de la moto.</p>`;
 }
 
 export async function nuevoServicio(c: Ctx): Promise<Response> {
@@ -136,7 +148,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
       activo: "tablero",
       cuerpo: html`<p><a href="/servicios/nuevo">← Elegir otro cliente</a></p>
         <h1>Recibir moto de ${cl.nombre}</h1>${err}
-        <form method="post" action="/servicios" class="panel">
+        <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
           <input type="hidden" name="cliente_id" value="${cl.id}">
           <h2 style="margin-top:0">¿Qué moto trae?</h2>
           ${motos.map((m, i) => html`<label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:15px">
@@ -147,8 +159,9 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
           <details ${motos.length === 0 ? "open" : ""}><summary class="suave" style="cursor:pointer;margin-top:8px">Datos de la otra moto</summary>${camposMoto()}</details>
           <h2>Servicio</h2>
           ${camposServicio(mecanicos, c.usuario.id)}
-          <div class="acciones"><button type="submit">Recibir moto</button></div>
-        </form>`,
+          <div class="acciones"><button type="submit">Recibir moto</button><span class="suave" role="status"></span></div>
+        </form>
+        <script>${raw(JS_ARCHIVOS)}</script>`,
     });
   }
 
@@ -169,7 +182,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
         ${encontrados.map((cl) => html`<p style="margin:10px 0 0"><a href="/servicios/nuevo?cliente=${cl.id}"><strong>${cl.nombre}</strong></a>
           <span class="suave">${cl.telefono ?? ""} ${cl.motos ? `· ${cl.motos}` : ""}</span></p>`)}
       </div>
-      <form method="post" action="/servicios" class="panel">
+      <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
         <h2 style="margin-top:0">Cliente nuevo</h2>
         <input type="hidden" name="moto_id" value="nueva">
         <div class="fila">
@@ -183,19 +196,24 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
         ${camposMoto()}
         <h2>Servicio</h2>
         ${camposServicio(mecanicos, c.usuario.id)}
-        <div class="acciones"><button type="submit">Recibir moto</button></div>
-      </form>`,
+        <div class="acciones"><button type="submit">Recibir moto</button><span class="suave" role="status"></span></div>
+      </form>
+      <script>${raw(JS_ARCHIVOS)}</script>`,
   });
 }
 
 export async function crearServicio(c: Ctx): Promise<Response> {
-  const f = await formulario(c.req);
+  const fd = await c.req.formData();
+  const f = campos(fd);
+  // Con JavaScript las fotos/videos se suben después, uno por uno; aquí contestamos con JSON.
+  const porFetch = c.req.headers.get("X-Requested-With") === "fetch";
+  const ir = (url: string, id?: number) => (porFetch ? Response.json({ ir: url, id }) : redirigir(url));
   let clienteId = Number(f.cliente_id) || null;
   const volver = clienteId ? `/servicios/nuevo?cliente=${clienteId}` : "/servicios/nuevo";
-  if (!f.motivo) return redirigir(conMensaje(volver, "Escribe qué pide el cliente.", "err"));
+  if (!f.motivo) return ir(conMensaje(volver, "Escribe qué pide el cliente.", "err"));
 
   if (!clienteId) {
-    if (!f.nombre) return redirigir(conMensaje(volver, "Escribe el nombre del cliente.", "err"));
+    if (!f.nombre) return ir(conMensaje(volver, "Escribe el nombre del cliente.", "err"));
     const r = await c.env.DB.prepare("INSERT INTO clientes (nombre, telefono, telefono2, email, direccion) VALUES (?, ?, ?, ?, ?)")
       .bind(f.nombre, opc(f.telefono), opc(f.telefono2), opc(f.email), opc(f.direccion))
       .run();
@@ -209,27 +227,34 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   let motoId: number;
   if (f.moto_id && f.moto_id !== "nueva") {
     const m = await c.env.DB.prepare("SELECT id FROM motos WHERE id = ? AND cliente_id = ?").bind(Number(f.moto_id), clienteId).first<{ id: number }>();
-    if (!m) return redirigir(conMensaje(volver, "Elige una moto del cliente.", "err"));
+    if (!m) return ir(conMensaje(volver, "Elige una moto del cliente.", "err"));
     motoId = m.id;
   } else {
-    if (!f.marca && !f.modelo) return redirigir(conMensaje(`/servicios/nuevo?cliente=${clienteId}`, "Escribe al menos la marca o el modelo de la moto.", "err"));
+    if (!f.marca && !f.modelo) return ir(conMensaje(`/servicios/nuevo?cliente=${clienteId}`, "Escribe al menos la marca o el modelo de la moto.", "err"));
     motoId = await insertarMoto(c, clienteId, f);
   }
 
   const mecanicoId = Number(f.mecanico_id) || null;
   const rec = leerRecepcion(f);
+  const rep = leerRepuve(f);
   const r = await c.env.DB.prepare(
     `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, creado_por,
-       tipo, funcionamiento, gasolina, estetica)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tipo, funcionamiento, gasolina, estetica, repuve_estatus, repuve_fecha, repuve_folio, refacciones_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), c.usuario.id,
-      rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica)
+      rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica, rep.repuve_estatus, rep.repuve_fecha, rep.repuve_folio, leerRefacciones(f))
     .run();
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
-  return redirigir(conMensaje(`/servicios/${id}`, "Moto recibida. Ya aparece en el tablero."));
+  // Sin JavaScript, las fotos/videos llegan junto con el formulario.
+  const archivos = fd.getAll("fotos").filter((v): v is File => typeof v !== "string" && v.size > 0);
+  const subidos = archivos.length ? await guardarArchivos(c, { id, cliente_id: clienteId }, archivos, NOTA_RECEPCION) : null;
+  if (subidos?.rechazadas.length) return ir(conMensaje(`/servicios/${id}`, "Moto recibida. " + MSG_RECHAZADOS(subidos.rechazadas.length), "err"), id);
+  return ir(conMensaje(`/servicios/${id}`, "Moto recibida. Ya aparece en el tablero."), id);
 }
+
+const NOTA_RECEPCION = "Al recibir la moto";
 
 interface ServicioDetalle {
   id: number; cliente_id: number; moto_id: number; motivo: string; estado: Estado; mecanico_id: number | null; km: string | null;
@@ -347,28 +372,30 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
         </div>`)}
       </div>
 
-      <h2 id="fotos">Fotos de la moto</h2>
+      <h2 id="fotos">Fotos y videos de la moto</h2>
       <div class="panel">
-        <form method="post" action="/servicios/${s.id}/fotos" enctype="multipart/form-data" id="form-fotos">
+        <form method="post" action="/servicios/${s.id}/fotos" enctype="multipart/form-data" id="form-fotos" data-volver="/servicios/${s.id}">
           <div class="fila">
-            <div><label for="archivos" style="margin-top:0">Fotos (puedes elegir varias)</label>
-              <input id="archivos" name="fotos" type="file" accept="image/*" multiple required></div>
+            <div><label for="archivos" style="margin-top:0">Fotos o videos (puedes elegir varios)</label>
+              <input id="archivos" name="fotos" type="file" accept="image/*,video/*" multiple required></div>
             <div><label for="nota" style="margin-top:0">Nota (opcional)</label>
               <input id="nota" name="nota" placeholder="Antes de la reparación, pieza dañada…"></div>
           </div>
-          <div class="acciones"><button type="submit" id="btn-fotos">Subir fotos</button><span class="suave" id="estado-fotos" role="status"></span></div>
+          <div class="acciones"><button type="submit" id="btn-fotos">Subir</button><span class="suave" id="estado-fotos" role="status"></span></div>
         </form>
         <div class="galeria">
-          ${fotos.results.length === 0 ? html`<p class="suave">Aún no hay fotos.</p>` : ""}
+          ${fotos.results.length === 0 ? html`<p class="suave">Aún no hay fotos ni videos.</p>` : ""}
           ${fotos.results.map((f) => html`<figure>
-            <a href="/fotos/${f.id}" target="_blank"><img src="/fotos/${f.id}" alt="${f.nota ?? `Foto del servicio #${s.id}`}" loading="lazy"></a>
+            ${esVideo(f.tipo)
+              ? html`<video src="/fotos/${f.id}" controls preload="metadata" playsinline></video>`
+              : html`<a href="/fotos/${f.id}" target="_blank"><img src="/fotos/${f.id}" alt="${f.nota ?? `Foto del servicio #${s.id}`}" loading="lazy"></a>`}
             <figcaption>${f.nota ? html`${f.nota}<br>` : ""}<span class="suave">${f.quien ?? "—"} · ${fecha(f.creado)}</span>
-              ${puedeBorrar(f.usuario_id) ? html`<form method="post" action="/fotos/${f.id}/borrar" style="display:inline" onsubmit="return confirm('¿Borrar esta foto?')"><button class="sec" style="padding:2px 7px;font-size:12px;margin-left:4px">Borrar</button></form>` : ""}
+              ${puedeBorrar(f.usuario_id) ? html`<form method="post" action="/fotos/${f.id}/borrar" style="display:inline" onsubmit="return confirm('¿Borrar este archivo?')"><button class="sec" style="padding:2px 7px;font-size:12px;margin-left:4px">Borrar</button></form>` : ""}
             </figcaption>
           </figure>`)}
         </div>
       </div>
-      <script>${raw(JS_FOTOS)}</script>
+      <script>${raw(JS_ARCHIVOS)}</script>
 
       <h2>Historial</h2>
       <div class="panel tabla"><table><tbody>
@@ -377,13 +404,17 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
   });
 }
 
-/** Reduce las fotos del celular (a 1600 px, JPEG) antes de subirlas para que suban rápido. */
-const JS_FOTOS = `
+/**
+ * Fotos y videos: las fotos se reducen en el celular (1600 px, JPEG) y todo se sube
+ * de uno en uno, para no topar con el límite de 100 MB por envío de Cloudflare.
+ * Sirve para el formulario de recibir moto y para la galería del detalle.
+ */
+const JS_ARCHIVOS = `
 (function(){
-  var form = document.getElementById('form-fotos');
-  if (!form || !window.fetch || !window.createImageBitmap) return;
-  var estado = document.getElementById('estado-fotos'), btn = document.getElementById('btn-fotos');
+  if (!window.fetch || !window.FormData) return;
+  var MAX_VIDEO = ${MAX_VIDEO};
   function reducir(file){
+    if (file.type.indexOf('image/') !== 0 || !window.createImageBitmap) return Promise.resolve(file);
     return createImageBitmap(file).then(function(img){
       var max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
       var cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
@@ -391,20 +422,62 @@ const JS_FOTOS = `
       return new Promise(function(ok){ cv.toBlob(function(b){ ok(b || file); }, 'image/jpeg', 0.85); });
     }).catch(function(){ return file; });
   }
-  form.addEventListener('submit', function(e){
-    e.preventDefault();
-    var files = Array.prototype.slice.call(form.querySelector('input[type=file]').files);
+  function nombre(file, b){ return (file.name || 'archivo').replace(/\\.[^.]+$/, '') + (b !== file && b.type === 'image/jpeg' ? '.jpg' : (file.name.match(/\\.[^.]+$/) || [''])[0]); }
+  // Sube los archivos uno por uno; regresa cuántos fallaron.
+  function subirTodos(url, files, nota, estado){
+    var fallas = 0, i = 0;
+    function siguiente(){
+      if (i >= files.length) return Promise.resolve(fallas);
+      var file = files[i++];
+      if (file.type.indexOf('video/') === 0 && file.size > MAX_VIDEO) { fallas++; return siguiente(); }
+      estado.textContent = 'Subiendo ' + (file.type.indexOf('video/') === 0 ? 'video' : 'foto') + ' ' + i + ' de ' + files.length + '…';
+      return reducir(file).then(function(b){
+        var fd = new FormData(); fd.append('fotos', b, nombre(file, b)); fd.append('nota', nota || '');
+        return fetch(url, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
+      }).then(function(r){ return r.ok ? r.json() : { ok: false }; })
+        .then(function(d){ if (!d.ok) fallas++; }, function(){ fallas++; })
+        .then(siguiente);
+    }
+    return siguiente();
+  }
+  function aviso(url, fallas, okTexto){
+    var u = new URL(url, location.href);
+    if (fallas) u.searchParams.set('err', 'No se pudieron subir ' + fallas + ' archivo(s). Los videos deben durar 1 minuto aprox. (máximo 95 MB). Revisa tu conexión y vuelve a intentar.');
+    else if (okTexto) u.searchParams.set('ok', okTexto);
+    u.hash = 'fotos';
+    location.assign(u.toString());
+  }
+
+  // Galería del detalle
+  var galeria = document.getElementById('form-fotos');
+  if (galeria) galeria.addEventListener('submit', function(e){
+    var files = Array.prototype.slice.call(galeria.querySelector('input[type=file]').files);
     if (!files.length) return;
-    btn.disabled = true; estado.textContent = 'Preparando ' + files.length + ' foto(s)…';
-    Promise.all(files.map(reducir)).then(function(blobs){
-      var fd = new FormData();
-      blobs.forEach(function(b, i){ fd.append('fotos', b, (files[i].name || 'foto').replace(/\\.[^.]+$/, '') + (b.type === 'image/jpeg' ? '.jpg' : '')); });
-      fd.append('nota', form.querySelector('[name=nota]').value);
-      estado.textContent = 'Subiendo…';
-      return fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
-    }).then(function(r){ if (!r.ok) throw new Error(); return r.json(); })
-      .then(function(d){ location.assign(d.ir); })
-      .catch(function(){ btn.disabled = false; estado.textContent = 'No se pudieron subir. Revisa tu conexión y vuelve a intentar.'; });
+    e.preventDefault();
+    var btn = galeria.querySelector('button[type=submit]'), estado = document.getElementById('estado-fotos');
+    btn.disabled = true;
+    subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, estado)
+      .then(function(f){ aviso(galeria.dataset.volver, f, (files.length - f) + ' archivo(s) guardado(s).'); });
+  });
+
+  // Recibir moto: primero se crea el servicio y luego se suben fotos y videos
+  var recibir = document.getElementById('form-recibir');
+  if (recibir) recibir.addEventListener('submit', function(e){
+    var input = recibir.querySelector('input[type=file]');
+    var files = Array.prototype.slice.call(input.files);
+    if (!files.length) return; // sin archivos, se envía normal
+    e.preventDefault();
+    var btn = recibir.querySelector('button[type=submit]'), estado = recibir.querySelector('[role=status]');
+    btn.disabled = true; estado.textContent = 'Guardando…';
+    var fd = new FormData(recibir); fd.delete('fotos');
+    fetch(recibir.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } })
+      .then(function(r){ if (!r.ok) throw new Error(); return r.json(); })
+      .then(function(d){
+        if (!d.id) { location.assign(d.ir); return; }
+        return subirTodos('/servicios/' + d.id + '/fotos', files, ${JSON.stringify(NOTA_RECEPCION)}, estado)
+          .then(function(f){ aviso(d.ir, f); });
+      })
+      .catch(function(){ btn.disabled = false; estado.textContent = 'No se pudo guardar. Revisa tu conexión y vuelve a intentar.'; });
   });
 })();
 `;

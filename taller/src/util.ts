@@ -17,7 +17,11 @@ export function json(data: unknown, status = 200): Response {
 }
 
 export async function formulario(req: Request): Promise<Record<string, string>> {
-  const fd = await req.formData();
+  return campos(await req.formData());
+}
+
+/** Solo los campos de texto de un formulario (sin archivos). */
+export function campos(fd: FormData): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of fd.entries()) if (typeof v === "string") out[k] = v.trim();
   return out;
