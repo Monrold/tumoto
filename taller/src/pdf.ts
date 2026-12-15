@@ -1,5 +1,4 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage, type RGB } from "pdf-lib";
-import plantilla from "./plantilla-hoja-servicio.pdf";
 import { LOGO_PNG_BASE64 } from "./logo.ts";
 import { FUNCIONAMIENTO, TIPOS, type Refaccion } from "./formato.ts";
 
@@ -114,6 +113,8 @@ const P = {
 };
 
 export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
+  // Import dinámico: la plantilla solo se carga cuando se genera una hoja.
+  const { default: plantilla } = await import("./plantilla-hoja-servicio.pdf");
   const pdf = await PDFDocument.load(plantilla);
   pdf.setTitle(`Hoja de servicio #${d.folio} - Tu Moto Taller`);
   pdf.setAuthor("Tu Moto Taller");
