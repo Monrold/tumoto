@@ -8,12 +8,16 @@ import type { Env } from "./types.ts";
 
 export const ALCANCES = [
   "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/drive.file",
   "openid",
   "email",
 ].join(" ");
 
-export interface ConexionGoogle { refresh_token: string; correo: string | null; conectado: string }
+export interface ConexionGoogle { refresh_token: string; correo: string | null; conectado: string; alcances?: string }
+
+/** ¿La conexión permite mover citas? (las conexiones viejas solo podían leer el Calendar). */
+export const puedeEditarCitas = (cx: ConexionGoogle | null) => !!cx?.alcances?.includes("auth/calendar.events");
 
 export async function leerConfig<T>(env: Env, clave: string): Promise<T | null> {
   const f = await env.DB.prepare("SELECT valor FROM config WHERE clave = ?").bind(clave).first<{ valor: string }>();
@@ -51,7 +55,7 @@ export async function canjearCodigo(env: Env, origen: string, codigo: string): P
       redirect_uri: `${origen}/google/callback`, grant_type: "authorization_code",
     }),
   });
-  const d = (await r.json()) as { refresh_token?: string; id_token?: string; error?: string; error_description?: string };
+  const d = (await r.json()) as { refresh_token?: string; id_token?: string; scope?: string; error?: string; error_description?: string };
   if (!r.ok || !d.refresh_token) throw new Error(d.error_description || d.error || "Google no regresó el permiso de acceso.");
   let correo: string | null = null;
   try {
@@ -59,7 +63,7 @@ export async function canjearCodigo(env: Env, origen: string, codigo: string): P
   } catch {
     /* sin correo, no pasa nada */
   }
-  const conexion = { refresh_token: d.refresh_token, correo, conectado: new Date().toISOString() };
+  const conexion = { refresh_token: d.refresh_token, correo, conectado: new Date().toISOString(), alcances: d.scope ?? "" };
   await guardarConfig(env, "google", conexion);
   tokenCache = null;
   return conexion;
@@ -119,6 +123,39 @@ export async function eventosDelDia(env: Env, dia: string): Promise<Evento[]> {
   }).toString();
   const d = await api<{ items: Evento[] }>(env, u.toString());
   return (d.items ?? []).filter((e) => e.summary || e.description);
+}
+
+async function calendarioActual(env: Env): Promise<string> {
+  return encodeURIComponent((await leerConfig<string>(env, "calendario")) ?? "primary");
+}
+
+export async function eventoPorId(env: Env, id: string): Promise<Evento> {
+  return api<Evento>(env, `https://www.googleapis.com/calendar/v3/calendars/${await calendarioActual(env)}/events/${encodeURIComponent(id)}?timeZone=America%2FMexico_City`);
+}
+
+/** Mueve una cita a otro día (y hora), conservando lo que dura. hora vacía = mismo horario. */
+export async function moverEvento(env: Env, id: string, dia: string, hora: string): Promise<Evento> {
+  const e = await eventoPorId(env, id);
+  let cuerpo: Record<string, unknown>;
+  if (e.start.date && !e.start.dateTime) {
+    // Cita de todo el día
+    const dias = e.end?.date ? Math.max(1, Math.round((Date.parse(e.end.date) - Date.parse(e.start.date)) / 86_400_000)) : 1;
+    const fin = new Date(`${dia}T12:00:00Z`);
+    fin.setUTCDate(fin.getUTCDate() + dias);
+    cuerpo = { start: { date: dia }, end: { date: fin.toISOString().slice(0, 10) } };
+  } else {
+    const ini = Date.parse(e.start.dateTime!);
+    const dur = e.end?.dateTime ? Date.parse(e.end.dateTime) - ini : 3_600_000;
+    const hh = hora || e.start.dateTime!.slice(11, 16);
+    const nuevoIni = Date.parse(`${dia}T${hh}:00-06:00`);
+    const iso = (t: number) => new Date(t - 6 * 3_600_000).toISOString().slice(0, 19) + "-06:00";
+    cuerpo = { start: { dateTime: iso(nuevoIni), timeZone: "America/Mexico_City" }, end: { dateTime: iso(nuevoIni + dur), timeZone: "America/Mexico_City" } };
+  }
+  return api<Evento>(env, `https://www.googleapis.com/calendar/v3/calendars/${await calendarioActual(env)}/events/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
 }
 
 // ---------- Drive ----------

@@ -72,6 +72,7 @@ Qué hace la conexión:
 - **Calendar:** solo lectura. En **Citas** se comparan las citas del día con las motos que entraron, por teléfono o por nombre. Los admins reciben avisos:
   - 8:45 a.m.: resumen de las citas del día.
   - Cada media hora, de 9:30 a.m. al cierre (7 p.m.; sábado 3 p.m.): citas que ya debieron llegar (30 min de tolerancia) y no están registradas en la app.
+  - En **Citas**, cada cita sin registrar tiene **Recibir moto** (abre el formulario ya prellenado con nombre, teléfono, moto y motivo que vengan en la cita; si el teléfono ya es de un cliente, abre ese cliente) y **Recorrer cita** (la mueve en el Calendar a otro día/hora, así deja de avisar). Para recorrer hace falta el permiso `calendar.events`: si conectaste Google antes, toca **Volver a conectar** una vez.
 
 ## Roles
 

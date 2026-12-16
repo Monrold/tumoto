@@ -1,6 +1,6 @@
 import { ahoraLocal, aviso, fechaLocal, horaLocal, html, pagina } from "../html.ts";
 import { sincronizarDrive } from "../drive.ts";
-import { calendarios, canjearCodigo, eventosDelDia, googleConfigurado, guardarConfig, leerConfig, urlAutorizacion, urlCarpeta, type ConexionGoogle, type Evento } from "../google.ts";
+import { calendarios, canjearCodigo, eventosDelDia, googleConfigurado, guardarConfig, leerConfig, moverEvento, puedeEditarCitas, urlAutorizacion, urlCarpeta, type ConexionGoogle, type Evento } from "../google.ts";
 import { destinatarios, notificar } from "../push.ts";
 import type { Env } from "../types.ts";
 import { conMensaje, formulario, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
@@ -146,6 +146,54 @@ export function emparejar(eventos: Evento[], servicios: ServicioDia[]): Cita[] {
   });
 }
 
+export interface DatosCita { nombre: string; telefono: string; moto: string; motivo: string }
+
+const sinMarcas = (t: string) => t.replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+const tel10 = (t: string) => {
+  const d = t.replace(/\D/g, "");
+  return d.length >= 10 ? d.slice(-10) : "";
+};
+
+/** Saca nombre, teléfono, moto y motivo del título y la descripción de una cita del Calendar (lo que se pueda). */
+export function datosDeCita(e: Pick<Evento, "summary" | "description">): DatosCita {
+  const titulo = sinMarcas(e.summary ?? "");
+  const lineas = (e.description ?? "").split(/\n+/).map(sinMarcas).filter(Boolean);
+  const campo = (re: RegExp) => {
+    for (const l of lineas) {
+      const m = l.replace(/^[-•·\s]+/, "").match(re);
+      if (m) return m[m.length - 1].trim();
+    }
+    return "";
+  };
+  let nombre = campo(/^(cliente|nombre)\s*:\s*(.+)$/i);
+  let telefono = tel10(campo(/^(tel[eé]fono|contacto|celular|whatsapp)\s*:\s*(.+)$/i));
+  let moto = campo(/^(veh[ií]culo|modelo|moto(cicleta)?)\s*:\s*(.+)$/i);
+  const motivo = lineas
+    .map((l) => l.replace(/^[-•·\s]+/, "").match(/^(actividad|servicios?|motivo|fallas?( reportadas?)?|detalles|descripci[oó]n|notas?)\s*:\s*(.+)$/i)?.[3])
+    .filter(Boolean)
+    .join(". ");
+
+  // "Fabian (5951614939)" → nombre y teléfono
+  const paren = nombre.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+  if (paren) {
+    nombre = paren[1].trim();
+    if (!telefono) telefono = tel10(paren[2]);
+  }
+  // Lo que falte, del título: "Servicio completo - Fabian (Hunk 160r)", "Cita: Erick Mata - Dominar 400"
+  const sinPrefijo = titulo.replace(/^(cita|servicio|evento)\s*:\s*/i, "");
+  const parTitulo = sinPrefijo.match(/\(([^)]*)\)/);
+  if (parTitulo) {
+    if (/^[\d\s+()-]{10,}$/.test(parTitulo[1])) telefono ||= tel10(parTitulo[1]);
+    else moto ||= parTitulo[1].trim();
+  }
+  const partes = sinPrefijo.replace(/\([^)]*\)/g, "").split(/\s+[-–]\s+/).map((x) => x.trim()).filter(Boolean);
+  const esTrabajo = (x: string) => /servicio|cita|revisi|manten|reparaci|complet|b[aá]sico|afinaci|cambio|lavado/i.test(x);
+  nombre ||= partes.find((x) => !/\d/.test(x) && !esTrabajo(x)) ?? "";
+  moto ||= partes.find((x) => /\d/.test(x) && !esTrabajo(x) && x !== nombre) ?? "";
+  telefono ||= tel10((titulo + " " + lineas.join(" ")).match(/(\+?52[\s-]?)?(\d[\d\s-]{8,}\d)/)?.[0] ?? "");
+  return { nombre, telefono, moto, motivo: motivo || titulo };
+}
+
 /** GET /citas?dia=AAAA-MM-DD */
 export async function paginaCitas(c: Ctx): Promise<Response> {
   const hoy = ahoraLocal().slice(0, 10);
@@ -167,6 +215,7 @@ export async function paginaCitas(c: Ctx): Promise<Response> {
   };
   const ahora = ahoraLocal().slice(11, 16);
   const faltan = citas.filter((x) => !x.servicio);
+  const editar = puedeEditarCitas(conexion);
   return pagina({
     titulo: "Citas",
     usuario: c.usuario,
@@ -175,6 +224,8 @@ export async function paginaCitas(c: Ctx): Promise<Response> {
       <div class="acciones" style="margin-top:0"><a class="btn sec" href="/citas?dia=${mover(-1)}">← Día anterior</a>${dia !== hoy ? html`<a class="btn sec" href="/citas">Hoy</a>` : ""}<a class="btn sec" href="/citas?dia=${mover(1)}">Día siguiente →</a></div>
       ${!conexion ? html`<div class="panel"><p>Para ver las citas hay que conectar Google${c.usuario.rol === "admin" ? html`: <a href="/google">Conectar Google</a>` : " (lo hace un admin)"}.</p></div>` : ""}
       ${error ? html`<div class="panel"><p>No se pudo leer el Calendar: ${error}</p></div>` : ""}
+      ${aviso(c.url.searchParams.get("err"))}${aviso(c.url.searchParams.get("ok"), true)}
+      ${conexion && !editar ? html`<div class="panel"><p>Para poder <strong>recorrer citas</strong> desde aquí, ${c.usuario.rol === "admin" ? html`vuelve a conectar Google una vez: <a href="/google/conectar">Volver a conectar</a> (y acepta el permiso nuevo del Calendar).` : "un admin tiene que volver a conectar Google."}</p></div>` : ""}
       ${conexion && !error ? html`
       <p class="suave">${citas.length} cita(s) en el Calendar · ${citas.length - faltan.length} ya registrada(s) en la app · ${faltan.length} sin registrar.</p>
       <div class="panel tabla"><table><tbody>
@@ -185,11 +236,35 @@ export async function paginaCitas(c: Ctx): Promise<Response> {
           <td style="white-space:nowrap">${x.servicio
             ? html`<a href="/servicios/${x.servicio.id}">✅ Ya llegó (#${x.servicio.id})</a>`
             : html`<span class="${dia < hoy || (dia === hoy && x.hora && x.hora < ahora) ? "tarde" : "suave"}">${dia < hoy || (dia === hoy && x.hora && x.hora < ahora) ? "⚠️ No se registró" : "Pendiente"}</span>
-              <a class="btn sec" style="margin-left:6px;padding:4px 8px;font-size:13px" href="/servicios/nuevo?q=${encodeURIComponent((x.titulo.split(/[-–(]/).pop() ?? "").trim())}">Recibir moto</a>`}</td>
+              <a class="btn sec" style="margin-left:6px;padding:4px 8px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(x.evento.id)}">Recibir moto</a>
+              ${editar ? html`<details style="margin-top:6px"><summary class="suave" style="cursor:pointer;font-size:13px">Recorrer cita</summary>
+                <form method="post" action="/citas/recorrer" class="acciones" style="margin:6px 0 0;flex-wrap:wrap">
+                  <input type="hidden" name="evento" value="${x.evento.id}"><input type="hidden" name="volver" value="${dia}">
+                  <input type="date" name="dia" value="${mover(1)}" required aria-label="Nuevo día" style="max-width:160px">
+                  <input type="time" name="hora" value="${x.hora}" aria-label="Nueva hora (opcional)" style="max-width:120px">
+                  <button class="sec" style="padding:4px 10px;font-size:13px">Mover</button>
+                </form></details>` : ""}`}</td>
         </tr>`)}
       </tbody></table></div>
       <p class="suave" style="font-size:13px">Una cita cuenta como registrada si entró una moto ese día cuyo cliente coincide por teléfono o por nombre con la cita.</p>` : ""}`,
   });
+}
+
+/** POST /citas/recorrer — mueve la cita en el Calendar a otro día/hora (y así deja de avisar hoy). */
+export async function recorrerCita(c: Ctx): Promise<Response> {
+  const f = await formulario(c.req);
+  const volver = `/citas${/^\d{4}-\d{2}-\d{2}$/.test(f.volver ?? "") ? `?dia=${f.volver}` : ""}`;
+  if (!f.evento || !/^\d{4}-\d{2}-\d{2}$/.test(f.dia ?? "") || (f.hora && !/^\d{2}:\d{2}$/.test(f.hora))) {
+    return redirigir(conMensaje(volver, "Elige el nuevo día.", "err"));
+  }
+  try {
+    const e = await moverEvento(c.env, f.evento, f.dia, f.hora ?? "");
+    await registrar(c.env, c.usuario, `recorrió la cita "${e.summary ?? ""}" al ${fechaLocal(f.dia, false)}${f.hora ? ` ${horaLocal(f.hora)}` : ""}`);
+    return redirigir(conMensaje(volver, `Cita movida al ${fechaLocal(f.dia, false)}${f.hora ? `, ${horaLocal(f.hora)}` : ""}.`));
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return redirigir(conMensaje(volver, /403|insufficient/i.test(msg) ? "Falta el permiso para mover citas: vuelve a conectar Google." : `No se pudo mover: ${msg.slice(0, 160)}`, "err"));
+  }
 }
 
 /** Suma minutos a una hora "HH:MM". */
@@ -233,7 +308,7 @@ export async function avisoCitas(env: Env, momento: "manana" | "pendientes"): Pr
   if (!faltan.length) return;
   await notificar(env, para, {
     titulo: `⚠️ ${faltan.length} cita${faltan.length === 1 ? "" : "s"} de hoy sin registrar en la app`,
-    cuerpo: faltan.slice(0, 6).map((x) => `${x.hora ? horaLocal(x.hora) : "Todo el día"} ${x.titulo}`).join("\n") + "\n¿Ya llegó? Regístrala con Recibir moto.",
-    url: "/citas",
+    cuerpo: faltan.slice(0, 6).map((x) => `${x.hora ? horaLocal(x.hora) : "Todo el día"} ${x.titulo}`).join("\n") + "\n¿Ya llegó? Regístrala con Recibir moto. ¿Se movió? Recórrela en Citas.",
+    url: faltan.length === 1 ? `/servicios/nuevo?cita=${encodeURIComponent(faltan[0].evento.id)}` : "/citas",
   });
 }

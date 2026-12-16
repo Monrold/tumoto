@@ -133,6 +133,8 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .aviso-push button{margin-left:auto;padding:2px 8px}
 .tarjeta .tarde{color:var(--err);font-weight:600}
 .tarjeta.arrastrando{opacity:.4}
+.tarjeta.cita{cursor:default;border-style:dashed}
+.col-citas h3{color:var(--acento)}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
 .subir-archivos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .subir-archivos input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}

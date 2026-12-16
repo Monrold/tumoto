@@ -1,3 +1,5 @@
+import { citasAtrasadas, citasDelDia, datosDeCita, type Cita, type DatosCita } from "./google.ts";
+import { eventoPorId, leerConfig } from "../google.ts";
 import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
@@ -42,6 +44,33 @@ export async function tablero(c: Ctx): Promise<Response> {
     .bind(mios ? 1 : 0, c.usuario.id)
     .all<TarjetaFila>();
 
+  // Columna "Por recibir": citas de hoy en el Calendar que todavía no llegan (si Google está conectado).
+  let porRecibir: Cita[] | null = null;
+  if (await leerConfig(c.env, "google")) {
+    try {
+      porRecibir = (await citasDelDia(c.env, ahoraLocal().slice(0, 10))).filter((x) => !x.servicio);
+    } catch {
+      porRecibir = null;
+    }
+  }
+  const atrasadas = new Set(porRecibir ? citasAtrasadas(porRecibir, ahoraLocal().slice(11, 16)).map((x) => x.evento.id) : []);
+  const columnaCitas = porRecibir
+    ? html`<section class="col col-citas" aria-label="Por recibir (citas de hoy)">
+      <h3><span>📅 Por recibir</span><span class="suave">${porRecibir.length}</span></h3>
+      <div class="lista">
+        ${porRecibir.length === 0 ? html`<div class="vacia">No hay citas pendientes hoy</div>` : ""}
+        ${porRecibir.map((x) => html`<div class="tarjeta cita">
+          <div class="t1">${x.hora ? horaLocal(x.hora) : "Todo el día"} · ${x.titulo}</div>
+          ${atrasadas.has(x.evento.id) ? html`<div class="t3"><span class="tarde">⚠️ Ya debió llegar</span></div>` : ""}
+          <div class="acciones" style="margin:8px 0 0;gap:6px">
+            <a class="btn" style="padding:4px 10px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(x.evento.id)}">Recibir moto</a>
+            <a class="btn sec" style="padding:4px 10px;font-size:13px" href="/citas">Recorrer</a>
+          </div>
+        </div>`)}
+      </div>
+    </section>`
+    : "";
+
   const opciones = (actual: string) =>
     ESTADOS.map((e) => html`<option value="${e.id}" ${e.id === actual ? "selected" : ""}>${e.nombre}</option>`);
 
@@ -76,7 +105,7 @@ export async function tablero(c: Ctx): Promise<Response> {
       </div>
       ${aviso(c.url.searchParams.get("ok"), true)}
       <div id="error-tablero"></div>
-      <div class="tablero">${columnas}</div>
+      <div class="tablero">${columnaCitas}${columnas}</div>
       <script>${raw(JS_TABLERO)}</script>`,
   });
 }
@@ -92,11 +121,11 @@ const JS_TABLERO = `
         document.getElementById('error-tablero').innerHTML = '<div class="aviso" role="alert">No se pudo mover la tarjeta. Revisa tu conexión y vuelve a intentar.</div>';
       });
   }
-  document.querySelectorAll('.tarjeta').forEach(function(t){
+  document.querySelectorAll('.tarjeta[draggable]').forEach(function(t){
     t.addEventListener('dragstart', function(e){ arrastrada = t; t.classList.add('arrastrando'); e.dataTransfer.setData('text/plain', t.dataset.id); });
     t.addEventListener('dragend', function(){ t.classList.remove('arrastrando'); });
   });
-  document.querySelectorAll('.col').forEach(function(col){
+  document.querySelectorAll('.col[data-estado]').forEach(function(col){
     col.addEventListener('dragover', function(e){ e.preventDefault(); col.classList.add('sobre'); });
     col.addEventListener('dragleave', function(){ col.classList.remove('sobre'); });
     col.addEventListener('drop', function(e){
@@ -153,10 +182,37 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     <p class="suave" style="font-size:13px;margin:4px 0 0">El NIV se anota en los datos de la moto.</p>`;
 }
 
+/** Si viene ?cita=<id del Calendar>, saca los datos de la cita para prellenar el formulario. */
+async function datosCitaUrl(c: Ctx): Promise<DatosCita | null> {
+  const id = c.url.searchParams.get("cita");
+  if (!id) return null;
+  try {
+    return datosDeCita(await eventoPorId(c.env, id));
+  } catch {
+    return null;
+  }
+}
+
+/** Llena los campos vacíos del formulario con los datos de la cita. */
+function prellenar(d: DatosCita | null) {
+  if (!d) return "";
+  const valores = { nombre: d.nombre, telefono: d.telefono, modelo: d.moto, motivo: d.motivo };
+  return html`<p class="aviso ok" role="status">📅 Datos tomados de la cita del Calendar. Revísalos y completa lo que falte.</p>
+    <script>${raw(`(function(v){document.addEventListener('DOMContentLoaded',function(){for(var k in v){var el=document.querySelector('#form-recibir [name="'+k+'"]');if(el&&!el.value&&v[k])el.value=v[k];}});})(${JSON.stringify(valores).replace(/</g, "\\u003c")});`)}</script>`;
+}
+
 export async function nuevoServicio(c: Ctx): Promise<Response> {
-  const clienteId = Number(c.url.searchParams.get("cliente")) || null;
+  let clienteId = Number(c.url.searchParams.get("cliente")) || null;
   const mecanicos = await mecanicosActivos(c);
   const err = aviso(c.url.searchParams.get("err"));
+  const cita = await datosCitaUrl(c);
+  // Si el teléfono de la cita ya es de un cliente, vamos directo a ese cliente.
+  if (cita?.telefono && !clienteId) {
+    const { results } = await c.env.DB.prepare("SELECT id, telefono, telefono2 FROM clientes WHERE telefono IS NOT NULL OR telefono2 IS NOT NULL")
+      .all<{ id: number; telefono: string | null; telefono2: string | null }>();
+    const t = results.find((r) => [r.telefono, r.telefono2].some((x) => (x ?? "").replace(/\D/g, "").slice(-10) === cita.telefono));
+    if (t) clienteId = t.id;
+  }
 
   if (clienteId) {
     const cl = await c.env.DB.prepare("SELECT * FROM clientes WHERE id = ?").bind(clienteId).first<Cliente>();
@@ -167,7 +223,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
       usuario: c.usuario,
       activo: "tablero",
       cuerpo: html`<p><a href="/servicios/nuevo">← Elegir otro cliente</a></p>
-        <h1>Recibir moto de ${cl.nombre}</h1>${err}
+        <h1>Recibir moto de ${cl.nombre}</h1>${err}${prellenar(cita)}
         <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
           <input type="hidden" name="cliente_id" value="${cl.id}">
           <h2 style="margin-top:0">¿Qué moto trae?</h2>
@@ -191,7 +247,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
     titulo: "Recibir moto",
     usuario: c.usuario,
     activo: "tablero",
-    cuerpo: html`<h1>Recibir moto</h1>${err}
+    cuerpo: html`<h1>Recibir moto</h1>${err}${prellenar(cita)}
       <div class="panel">
         <h2 style="margin-top:0">¿Ya vino antes?</h2>
         <form method="get" class="acciones" style="margin:0">
