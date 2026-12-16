@@ -17,8 +17,8 @@ export function archivoPwa(ruta: string): Response | null {
       theme_color: "#000000",
       lang: "es-MX",
       icons: [
-        { src: "/icono-192.png", sizes: "192x192", type: "image/png", purpose: "any maskable" },
-        { src: "/icono-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
+        { src: "/icono-192.png?v=2", sizes: "192x192", type: "image/png", purpose: "any maskable" },
+        { src: "/icono-512.png?v=2", sizes: "512x512", type: "image/png", purpose: "any maskable" },
       ],
     }), { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "public, max-age=3600" } });
   }
@@ -38,13 +38,13 @@ self.addEventListener('install', function(){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){ e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', function(){ /* sin caché: la app siempre necesita internet */ });
 self.addEventListener('push', function(e){
-  var generico = function(){ return self.registration.showNotification('Taller Tu Moto', { body: 'Tienes avisos nuevos', icon: '/icono-192.png', data: { url: '/' } }); };
+  var generico = function(){ return self.registration.showNotification('Taller Tu Moto', { body: 'Tienes avisos nuevos', icon: '/icono-192.png?v=2', data: { url: '/' } }); };
   e.waitUntil(fetch('/api/notificaciones', { credentials: 'include' })
     .then(function(r){ return r.ok ? r.json() : []; })
     .then(function(lista){
       if (!lista.length) return generico();
       return Promise.all(lista.map(function(n){
-        return self.registration.showNotification(n.titulo, { body: n.cuerpo || '', icon: '/icono-192.png', badge: '/icono-192.png', tag: 'aviso-' + n.id, data: { url: n.url || '/' } });
+        return self.registration.showNotification(n.titulo, { body: n.cuerpo || '', icon: '/icono-192.png?v=2', badge: '/icono-192.png?v=2', tag: 'aviso-' + n.id, data: { url: n.url || '/' } });
       }));
     })
     .catch(generico));
