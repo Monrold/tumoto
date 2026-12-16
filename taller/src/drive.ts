@@ -10,6 +10,21 @@ import type { Env } from "./types.ts";
 export async function sincronizarDrive(env: Env, maxArchivos = 6): Promise<{ carpetas: number; archivos: number; pendientes: number }> {
   const res = { carpetas: 0, archivos: 0, pendientes: 0 };
   if (!(await tokenGoogle(env).catch(() => null))) return res;
+  // Candado: si otra sincronización está corriendo (botón, cron o subida), esta no hace nada, para no subir dos veces lo mismo.
+  const ahora = Date.now();
+  const toma = await env.DB.prepare(
+    `INSERT INTO config (clave, valor) VALUES ('drive_candado', ?1)
+     ON CONFLICT(clave) DO UPDATE SET valor = ?1 WHERE CAST(config.valor AS INTEGER) < ?2`,
+  ).bind(String(ahora), ahora - 5 * 60_000).run();
+  if (!toma.meta.changes) return res;
+  try {
+    return await sincronizar(env, maxArchivos, res);
+  } finally {
+    await env.DB.prepare("DELETE FROM config WHERE clave = 'drive_candado' AND valor = ?").bind(String(ahora)).run();
+  }
+}
+
+async function sincronizar(env: Env, maxArchivos: number, res: { carpetas: number; archivos: number; pendientes: number }) {
 
   let raiz = await leerConfig<string>(env, "drive_raiz");
   if (!raiz) {

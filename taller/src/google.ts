@@ -153,4 +153,13 @@ export async function subirArchivo(env: Env, nombre: string, padre: string, tipo
   return ((await r.json()) as { id: string }).id;
 }
 
+/** Manda a la papelera de Drive un archivo que creó la app (se puede recuperar 30 días). */
+export async function papeleraDrive(env: Env, id: string): Promise<void> {
+  await api(env, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ trashed: true }),
+  });
+}
+
 export const urlCarpeta = (id: string) => `https://drive.google.com/drive/folders/${id}`;
