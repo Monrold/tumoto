@@ -86,7 +86,7 @@ body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-ap
 a{color:var(--acento2)}
 header.top{display:flex;align-items:center;gap:16px;padding:10px 16px;background:#000;border-bottom:3px solid var(--acento);flex-wrap:wrap}
 header.top .marca{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--txt);text-decoration:none;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
-header.top .marca img{height:34px;width:auto;display:block}
+header.top .marca img{height:40px;width:auto;display:block;flex-shrink:0}
 header.top .marca span{color:var(--acento)}
 .logo-login{display:block;width:220px;max-width:70%;margin:0 auto 6px}
 header.top nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
