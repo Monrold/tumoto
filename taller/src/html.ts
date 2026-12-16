@@ -200,7 +200,8 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="/logo.svg">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icono-192.png">
+<link rel="icon" type="image/png" href="/icono-192.png?v=2">
+<link rel="apple-touch-icon" href="/icono-192.png?v=2">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Taller Tu Moto">
