@@ -115,8 +115,9 @@ export default {
   async scheduled(evento: ScheduledController, env: Env, ejecucion: ExecutionContext): Promise<void> {
     const tarea = async () => {
       if (evento.cron === "45 14 * * 1-6") return avisoCitas(env, "manana"); // 8:45 a.m.
-      if (evento.cron === "0 19 * * 1-6" || evento.cron === "0 0 * * 2-7") return avisoCitas(env, "tarde"); // 1 y 6 p.m.
       await revisarAtrasos(env);
+      // Cada media hora (desde las 9:30 hasta el cierre): citas que no han llegado o no se registraron.
+      if (new Date(evento.scheduledTime).getUTCMinutes() % 30 === 0) await avisoCitas(env, "pendientes").catch((e) => console.error(e));
       await sincronizarDrive(env);
     };
     ejecucion.waitUntil(tarea().catch((e) => console.error(e)));

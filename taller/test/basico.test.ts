@@ -56,3 +56,18 @@ test("citas del Calendar contra motos que entraron", async () => {
   assert.equal(r[2].servicio?.id, 8); // por nombre, sin acentos
   assert.equal(r[2].hora, "09:00");
 });
+
+test("importe del renglón = cantidad × precio", async () => {
+  const { importeRenglon } = await import("../src/formato.ts");
+  assert.equal(importeRenglon({ cant: "2", desc: "Balata", importe: "150" }), "$300");
+  assert.equal(importeRenglon({ cant: "", desc: "M.O.", importe: "$1,200" }), "$1,200");
+  assert.equal(importeRenglon({ cant: "3", desc: "x", importe: "" }), "");
+});
+
+test("citas atrasadas: 30 min de tolerancia y las de todo el día desde las 9", async () => {
+  const { citasAtrasadas, masMinutos } = await import("../src/rutas/google.ts");
+  assert.equal(masMinutos("09:45", 30), "10:15");
+  const c = (hora: string, reg = false) => ({ evento: {} as never, hora, titulo: hora || "todo", servicio: reg ? { id: 1, cliente: "x" } : null });
+  const r = citasAtrasadas([c("09:00"), c("10:00"), c(""), c("08:00", true)], "09:40");
+  assert.deepEqual(r.map((x) => x.titulo), ["09:00", "todo"]);
+});

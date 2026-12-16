@@ -125,10 +125,19 @@ export function camposEstado(v: Partial<Recepcion> = {}) {
     </div>`;
 }
 
+/** Importe del renglón = cantidad × precio por pieza (sin cantidad cuenta como 1). Si no es número, regresa el texto tal cual. */
+export function importeRenglon(r: Refaccion): string {
+  const precio = Number((r.importe ?? "").replace(/[$\s,]/g, ""));
+  if (!r.importe || !isFinite(precio)) return r.importe ?? "";
+  const cant = Number((r.cant ?? "").replace(/[\s,]/g, ""));
+  const total = precio * (isFinite(cant) && cant > 0 ? cant : 1);
+  return "$" + total.toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
 /** Tabla de todo lo cobrado (refacciones y mano de obra), con la suma. */
 export function camposRefacciones(filas: Refaccion[]) {
   return html`<div class="tabla"><table class="refacciones" id="tabla-cobro">
-      <thead><tr><th style="width:134px">Concepto</th><th style="width:52px">Cant.</th><th>Descripción</th><th style="width:92px">Importe</th></tr></thead>
+      <thead><tr><th style="width:134px">Concepto</th><th style="width:52px">Cant.</th><th>Descripción</th><th style="width:92px">Precio c/u</th></tr></thead>
       <tbody>
       ${Array.from({ length: RENGLONES_REFACCIONES }, (_, i) => {
         const r = filas[i] ?? { cant: "", desc: "", importe: "" };
@@ -138,7 +147,7 @@ export function camposRefacciones(filas: Refaccion[]) {
           </select></td>
           <td><input name="ref_cant_${i}" value="${r.cant}" inputmode="numeric" aria-label="Cantidad renglón ${i + 1}"></td>
           <td><input name="ref_desc_${i}" value="${r.desc}" aria-label="Descripción renglón ${i + 1}"></td>
-          <td><input name="ref_importe_${i}" value="${r.importe}" inputmode="decimal" aria-label="Importe renglón ${i + 1}" placeholder="$"></td>
+          <td><input name="ref_importe_${i}" value="${r.importe}" inputmode="decimal" aria-label="Precio por pieza renglón ${i + 1}" placeholder="$"></td>
         </tr>`;
       })}
       </tbody></table></div>
@@ -167,6 +176,8 @@ const JS_SUMA = `
     for (var i = 0; i < ${RENGLONES_REFACCIONES}; i++) {
       var imp = num((tabla.querySelector('[name=ref_importe_' + i + ']') || {}).value);
       if (isNaN(imp)) continue;
+      var cant = num((tabla.querySelector('[name=ref_cant_' + i + ']') || {}).value);
+      if (!isNaN(cant) && cant > 0) imp = imp * cant;
       if ((tabla.querySelector('[name=ref_tipo_' + i + ']') || {}).value === 'mo') mo += imp; else ref += imp;
     }
     suma.textContent = (ref || mo) ? 'Refacciones ' + fmt(ref) + ' · Mano de obra ' + fmt(mo) + ' · Suma ' + fmt(ref + mo) : '';
