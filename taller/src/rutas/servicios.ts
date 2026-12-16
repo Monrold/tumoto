@@ -1,5 +1,5 @@
-import { datosDeCita, type DatosCita } from "./google.ts";
-import { eventoPorId } from "../google.ts";
+import { citasAtrasadas, citasDelDia, datosDeCita, type Cita, type DatosCita } from "./google.ts";
+import { eventoPorId, leerConfig } from "../google.ts";
 import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
@@ -44,6 +44,33 @@ export async function tablero(c: Ctx): Promise<Response> {
     .bind(mios ? 1 : 0, c.usuario.id)
     .all<TarjetaFila>();
 
+  // Columna "Por recibir": citas de hoy en el Calendar que todavía no llegan (si Google está conectado).
+  let porRecibir: Cita[] | null = null;
+  if (await leerConfig(c.env, "google")) {
+    try {
+      porRecibir = (await citasDelDia(c.env, ahoraLocal().slice(0, 10))).filter((x) => !x.servicio);
+    } catch {
+      porRecibir = null;
+    }
+  }
+  const atrasadas = new Set(porRecibir ? citasAtrasadas(porRecibir, ahoraLocal().slice(11, 16)).map((x) => x.evento.id) : []);
+  const columnaCitas = porRecibir
+    ? html`<section class="col col-citas" aria-label="Por recibir (citas de hoy)">
+      <h3><span>📅 Por recibir</span><span class="suave">${porRecibir.length}</span></h3>
+      <div class="lista">
+        ${porRecibir.length === 0 ? html`<div class="vacia">No hay citas pendientes hoy</div>` : ""}
+        ${porRecibir.map((x) => html`<div class="tarjeta cita">
+          <div class="t1">${x.hora ? horaLocal(x.hora) : "Todo el día"} · ${x.titulo}</div>
+          ${atrasadas.has(x.evento.id) ? html`<div class="t3"><span class="tarde">⚠️ Ya debió llegar</span></div>` : ""}
+          <div class="acciones" style="margin:8px 0 0;gap:6px">
+            <a class="btn" style="padding:4px 10px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(x.evento.id)}">Recibir moto</a>
+            <a class="btn sec" style="padding:4px 10px;font-size:13px" href="/citas">Recorrer</a>
+          </div>
+        </div>`)}
+      </div>
+    </section>`
+    : "";
+
   const opciones = (actual: string) =>
     ESTADOS.map((e) => html`<option value="${e.id}" ${e.id === actual ? "selected" : ""}>${e.nombre}</option>`);
 
@@ -78,7 +105,7 @@ export async function tablero(c: Ctx): Promise<Response> {
       </div>
       ${aviso(c.url.searchParams.get("ok"), true)}
       <div id="error-tablero"></div>
-      <div class="tablero">${columnas}</div>
+      <div class="tablero">${columnaCitas}${columnas}</div>
       <script>${raw(JS_TABLERO)}</script>`,
   });
 }
@@ -94,11 +121,11 @@ const JS_TABLERO = `
         document.getElementById('error-tablero').innerHTML = '<div class="aviso" role="alert">No se pudo mover la tarjeta. Revisa tu conexión y vuelve a intentar.</div>';
       });
   }
-  document.querySelectorAll('.tarjeta').forEach(function(t){
+  document.querySelectorAll('.tarjeta[draggable]').forEach(function(t){
     t.addEventListener('dragstart', function(e){ arrastrada = t; t.classList.add('arrastrando'); e.dataTransfer.setData('text/plain', t.dataset.id); });
     t.addEventListener('dragend', function(){ t.classList.remove('arrastrando'); });
   });
-  document.querySelectorAll('.col').forEach(function(col){
+  document.querySelectorAll('.col[data-estado]').forEach(function(col){
     col.addEventListener('dragover', function(e){ e.preventDefault(); col.classList.add('sobre'); });
     col.addEventListener('dragleave', function(){ col.classList.remove('sobre'); });
     col.addEventListener('drop', function(e){
