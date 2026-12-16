@@ -504,7 +504,8 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
 }
 
 /**
- * Fotos y videos: las fotos se reducen en el celular (1600 px, JPEG) y todo se sube
+ * Fotos y videos: las fotos se comprimen en el celular (lado mayor 1280 px, JPEG 0.72,
+ * ~150–300 KB) y todo se sube
  * de uno en uno, para no topar con el límite de 100 MB por envío de Cloudflare.
  * Sirve para el formulario de recibir moto y para la galería del detalle.
  */
@@ -515,10 +516,11 @@ const JS_ARCHIVOS = `
   function reducir(file){
     if (file.type.indexOf('image/') !== 0 || !window.createImageBitmap) return Promise.resolve(file);
     return createImageBitmap(file).then(function(img){
-      var max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+      var max = 1280, k = Math.min(1, max / Math.max(img.width, img.height));
       var cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      return new Promise(function(ok){ cv.toBlob(function(b){ ok(b || file); }, 'image/jpeg', 0.85); });
+      // Si la versión comprimida saliera más pesada, se queda la original.
+      return new Promise(function(ok){ cv.toBlob(function(b){ ok(b && b.size < file.size ? b : file); }, 'image/jpeg', 0.72); });
     }).catch(function(){ return file; });
   }
   function nombre(file, b){ return (file.name || 'archivo').replace(/\\.[^.]+$/, '') + (b !== file && b.type === 'image/jpeg' ? '.jpg' : (file.name.match(/\\.[^.]+$/) || [''])[0]); }
