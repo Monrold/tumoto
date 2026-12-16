@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage, type RGB } from "pdf-lib";
 import { LOGO_PNG_BASE64 } from "./logo.ts";
-import { FUNCIONAMIENTO, TIPOS, type Refaccion } from "./formato.ts";
+import { FUNCIONAMIENTO, TIPOS, importeRenglon, type Refaccion } from "./formato.ts";
 
 export interface DatosHoja {
   folio: number;
@@ -183,8 +183,9 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
     const y = R.y0 + i * R.paso + 13;
     escribir(r.cant, R.cant[0] + 3, y, R.cant[1] - 6, 9);
     escribir(r.tipo === "mo" ? `M.O.: ${r.desc}` : r.desc, R.desc[0] + 3, y, R.desc[1] - 6, 9);
-    if (r.importe) {
-      const t = ajustar(r.importe.startsWith("$") ? r.importe : `$${r.importe}`, normal, 9, R.importe[1] - 6);
+    const imp = importeRenglon(r);
+    if (imp) {
+      const t = ajustar(imp.startsWith("$") ? imp : `$${imp}`, normal, 9, R.importe[1] - 6);
       hoja.drawText(t, { x: R.importe[0] + R.importe[1] - 4 - normal.widthOfTextAtSize(t, 9), y: ALTO - y, size: 9, font: normal, color: AZUL_TINTA });
     }
   });
@@ -276,7 +277,7 @@ async function continuacion(
   }
   if (extra.refacciones) {
     seccion("Refacciones utilizadas");
-    for (const r of extra.refacciones) parrafo([r.cant && `${r.cant} ×`, r.tipo === "mo" ? `Mano de obra: ${r.desc}` : r.desc, r.importe && `- $${r.importe.replace(/^\$/, "")}`].filter(Boolean).join(" "));
+    for (const r of extra.refacciones) parrafo([r.cant && `${r.cant} ×`, r.tipo === "mo" ? `Mano de obra: ${r.desc}` : r.desc, r.importe && (Number(r.cant) > 1 ? `(c/u $${r.importe.replace(/^\$/, "")}) - ${importeRenglon(r)}` : `- ${importeRenglon(r)}`)].filter(Boolean).join(" "));
   }
   if (d.observaciones.length) {
     seccion("Observaciones del mecánico");

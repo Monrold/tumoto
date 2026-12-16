@@ -192,14 +192,32 @@ export async function paginaCitas(c: Ctx): Promise<Response> {
   });
 }
 
+/** Suma minutos a una hora "HH:MM". */
+export function masMinutos(hhmm: string, min: number): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  const t = h * 60 + m + min;
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+/** Citas que ya debieron llegar (30 min de tolerancia; las de todo el día cuentan desde las 9:00) y no están registradas. */
+export function citasAtrasadas(citas: Cita[], ahora: string): Cita[] {
+  return citas.filter((x) => !x.servicio && masMinutos(x.hora || "09:00", 30) <= ahora);
+}
+
 /**
- * Avisos de citas (cron): 8:45 a.m. resumen del día; 1:00 p.m. y 6:00 p.m. citas cuya hora ya pasó
- * y que no se han registrado en la app. Solo a los admins.
+ * "manana" (8:45): resumen de las citas del día.
+ * "pendientes" (cada 30 min desde las 9:30 hasta el cierre): avisa de las citas que ya debieron llegar y no están en la app.
  */
-export async function avisoCitas(env: Env, momento: "manana" | "tarde"): Promise<void> {
+export async function avisoCitas(env: Env, momento: "manana" | "pendientes"): Promise<void> {
   if (!(await leerConfig<ConexionGoogle>(env, "google"))) return;
-  const hoy = ahoraLocal().slice(0, 10);
-  const ahora = ahoraLocal().slice(11, 16);
+  const ahoraTxt = ahoraLocal();
+  const hoy = ahoraTxt.slice(0, 10);
+  const ahora = ahoraTxt.slice(11, 16);
+  if (momento === "pendientes") {
+    const dia = new Date(`${hoy}T12:00:00Z`).getUTCDay(); // 0 = domingo
+    const cierre = dia === 6 ? "15:00" : "19:00";
+    if (dia === 0 || ahora < "09:30" || ahora > cierre) return;
+  }
   const citas = await citasDelDia(env, hoy);
   const para = await destinatarios(env, { soloAdmins: true });
   if (momento === "manana") {
@@ -211,11 +229,11 @@ export async function avisoCitas(env: Env, momento: "manana" | "tarde"): Promise
     });
     return;
   }
-  const faltan = citas.filter((x) => !x.servicio && x.hora && x.hora < ahora);
+  const faltan = citasAtrasadas(citas, ahora);
   if (!faltan.length) return;
   await notificar(env, para, {
     titulo: `⚠️ ${faltan.length} cita${faltan.length === 1 ? "" : "s"} de hoy sin registrar en la app`,
-    cuerpo: faltan.slice(0, 6).map((x) => `${horaLocal(x.hora)} ${x.titulo}`).join("\n") + "\n¿Llegaron? Regístralas o márcalas en el Calendar.",
+    cuerpo: faltan.slice(0, 6).map((x) => `${x.hora ? horaLocal(x.hora) : "Todo el día"} ${x.titulo}`).join("\n") + "\n¿Ya llegó? Regístrala con Recibir moto.",
     url: "/citas",
   });
 }

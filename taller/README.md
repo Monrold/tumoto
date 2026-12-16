@@ -71,7 +71,7 @@ Qué hace la conexión:
 - **Drive:** crea la carpeta `Tu Moto Taller · Clientes`, una carpeta por cliente y una subcarpeta por servicio. Copia ahí fotos, videos y hojas de servicio, al momento y con reintento cada 15 minutos. Solo usa el permiso `drive.file`, así que solo ve lo que la app crea.
 - **Calendar:** solo lectura. En **Citas** se comparan las citas del día con las motos que entraron, por teléfono o por nombre. Los admins reciben avisos:
   - 8:45 a.m.: resumen de las citas del día.
-  - 1:00 y 6:00 p.m.: citas que ya pasaron y no se registraron.
+  - Cada media hora, de 9:30 a.m. al cierre (7 p.m.; sábado 3 p.m.): citas que ya debieron llegar (30 min de tolerancia) y no están registradas en la app.
 
 ## Roles
 
