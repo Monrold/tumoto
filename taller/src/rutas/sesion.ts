@@ -10,7 +10,7 @@ export function paginaLogin(error?: string, usuario = ""): Response {
   return pagina({
     titulo: "Entrar",
     cuerpo: html`<div class="login panel">
-      <img class="logo-login" src="/logo.svg" alt="Tu Moto">
+      <img class="logo-login" src="/logo.svg?v=2" alt="Tu Moto">
       <h1 style="text-align:center">Custom · Taller</h1>
       ${aviso(error)}
       <form method="post" action="/login">

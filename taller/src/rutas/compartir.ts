@@ -82,7 +82,7 @@ export async function vistaCliente(env: Env, req: Request, token: string, fotoId
   const recepcion = results.filter((f) => f.etapa === "recepcion");
   return pagina({
     titulo: "Tu servicio",
-    cuerpo: html`<div style="text-align:center;margin:8px 0 18px"><img src="/logo.svg" alt="Tu Moto Custom" style="height:56px"></div>
+    cuerpo: html`<div style="text-align:center;margin:8px 0 18px"><img src="/logo.svg?v=2" alt="Tu Moto Custom" style="height:56px"></div>
       <h1>Hola, ${s.nombre.split(/\s+/)[0]} 👋</h1>
       <p class="suave">Fotos y videos del servicio de tu ${nombreMoto(s) || "moto"} · Folio #${s.id}</p>
       ${servicio.length ? html`<h2>Servicio realizado</h2><div class="panel">${galeria(servicio)}</div>` : ""}
