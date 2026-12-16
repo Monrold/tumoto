@@ -5,7 +5,7 @@ export function paginaPrivacidad(): Response {
   return pagina({
     titulo: "Aviso de privacidad",
     cuerpo: html`<div style="max-width:720px">
-      <div style="text-align:center;margin:8px 0 18px"><img src="/logo.svg" alt="Tu Moto Custom" style="height:56px"></div>
+      <div style="text-align:center;margin:8px 0 18px"><img src="/logo.svg?v=2" alt="Tu Moto Custom" style="height:56px"></div>
       <h1>Aviso de privacidad · Tu Moto Custom Taller</h1>
       <p>Esta es la aplicación interna del taller Tu Moto Custom (Tecámac, Estado de México). Solo la usan el dueño y los mecánicos del taller, con usuario y contraseña.</p>
       <h2>Qué datos guardamos</h2>

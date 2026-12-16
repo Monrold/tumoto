@@ -179,7 +179,7 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
     html`<a href="${href}" class="${opts.activo === id ? "activo" : ""}">${txt}</a>`;
   const cabecera = u
     ? html`<header class="top">
-        <a class="marca" href="/" aria-label="Tu Moto Custom · Taller, ir al tablero"><img src="/logo.svg" alt=""><span>Custom · Taller</span></a>
+        <a class="marca" href="/" aria-label="Tu Moto Custom · Taller, ir al tablero"><img src="/logo.svg?v=2" alt=""><span>Custom · Taller</span></a>
         <nav>
           ${link("/", "Tablero", "tablero")}
           ${link("/citas", "Citas", "citas")}
@@ -198,7 +198,6 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<link rel="icon" href="/logo.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/icono-192.png?v=2">
 <link rel="apple-touch-icon" href="/icono-192.png?v=2">
