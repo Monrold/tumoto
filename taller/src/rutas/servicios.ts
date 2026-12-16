@@ -1,3 +1,5 @@
+import { datosDeCita, type DatosCita } from "./google.ts";
+import { eventoPorId } from "../google.ts";
 import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
 import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
@@ -153,10 +155,37 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     <p class="suave" style="font-size:13px;margin:4px 0 0">El NIV se anota en los datos de la moto.</p>`;
 }
 
+/** Si viene ?cita=<id del Calendar>, saca los datos de la cita para prellenar el formulario. */
+async function datosCitaUrl(c: Ctx): Promise<DatosCita | null> {
+  const id = c.url.searchParams.get("cita");
+  if (!id) return null;
+  try {
+    return datosDeCita(await eventoPorId(c.env, id));
+  } catch {
+    return null;
+  }
+}
+
+/** Llena los campos vacíos del formulario con los datos de la cita. */
+function prellenar(d: DatosCita | null) {
+  if (!d) return "";
+  const valores = { nombre: d.nombre, telefono: d.telefono, modelo: d.moto, motivo: d.motivo };
+  return html`<p class="aviso ok" role="status">📅 Datos tomados de la cita del Calendar. Revísalos y completa lo que falte.</p>
+    <script>${raw(`(function(v){document.addEventListener('DOMContentLoaded',function(){for(var k in v){var el=document.querySelector('#form-recibir [name="'+k+'"]');if(el&&!el.value&&v[k])el.value=v[k];}});})(${JSON.stringify(valores).replace(/</g, "\\u003c")});`)}</script>`;
+}
+
 export async function nuevoServicio(c: Ctx): Promise<Response> {
-  const clienteId = Number(c.url.searchParams.get("cliente")) || null;
+  let clienteId = Number(c.url.searchParams.get("cliente")) || null;
   const mecanicos = await mecanicosActivos(c);
   const err = aviso(c.url.searchParams.get("err"));
+  const cita = await datosCitaUrl(c);
+  // Si el teléfono de la cita ya es de un cliente, vamos directo a ese cliente.
+  if (cita?.telefono && !clienteId) {
+    const { results } = await c.env.DB.prepare("SELECT id, telefono, telefono2 FROM clientes WHERE telefono IS NOT NULL OR telefono2 IS NOT NULL")
+      .all<{ id: number; telefono: string | null; telefono2: string | null }>();
+    const t = results.find((r) => [r.telefono, r.telefono2].some((x) => (x ?? "").replace(/\D/g, "").slice(-10) === cita.telefono));
+    if (t) clienteId = t.id;
+  }
 
   if (clienteId) {
     const cl = await c.env.DB.prepare("SELECT * FROM clientes WHERE id = ?").bind(clienteId).first<Cliente>();
@@ -167,7 +196,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
       usuario: c.usuario,
       activo: "tablero",
       cuerpo: html`<p><a href="/servicios/nuevo">← Elegir otro cliente</a></p>
-        <h1>Recibir moto de ${cl.nombre}</h1>${err}
+        <h1>Recibir moto de ${cl.nombre}</h1>${err}${prellenar(cita)}
         <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
           <input type="hidden" name="cliente_id" value="${cl.id}">
           <h2 style="margin-top:0">¿Qué moto trae?</h2>
@@ -191,7 +220,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
     titulo: "Recibir moto",
     usuario: c.usuario,
     activo: "tablero",
-    cuerpo: html`<h1>Recibir moto</h1>${err}
+    cuerpo: html`<h1>Recibir moto</h1>${err}${prellenar(cita)}
       <div class="panel">
         <h2 style="margin-top:0">¿Ya vino antes?</h2>
         <form method="get" class="acciones" style="margin:0">

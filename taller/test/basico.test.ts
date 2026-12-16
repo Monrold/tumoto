@@ -71,3 +71,16 @@ test("citas atrasadas: 30 min de tolerancia y las de todo el día desde las 9", 
   const r = citasAtrasadas([c("09:00"), c("10:00"), c(""), c("08:00", true)], "09:40");
   assert.deepEqual(r.map((x) => x.titulo), ["09:00", "todo"]);
 });
+
+test("datos de la cita del Calendar", async () => {
+  const { datosDeCita } = await import("../src/rutas/google.ts");
+  let d = datosDeCita({ summary: "Servicio completo - Fabian (Hunk 160r)", description: "Cliente: Fabian (5951614939)\nActividad: Servicio completo\nCosto: $1,400" });
+  assert.deepEqual(d, { nombre: "Fabian", telefono: "5951614939", moto: "Hunk 160r", motivo: "Servicio completo" });
+  d = datosDeCita({ summary: "Cita: Erick Mata - Dominar 400", description: "Contacto: 56 1546 4188\nActividad: Meter scanner, revisar CDI" });
+  assert.deepEqual(d, { nombre: "Erick Mata", telefono: "5615464188", moto: "Dominar 400", motivo: "Meter scanner, revisar CDI" });
+  d = datosDeCita({ summary: "Revisión CF250 - Meigan Merino" });
+  assert.equal(d.nombre, "Meigan Merino");
+  assert.equal(d.motivo, "Revisión CF250 - Meigan Merino");
+  d = datosDeCita({ summary: "Jorge Muñoz", description: "**Vehículo:** Moto 280Z\nTeléfono: +52 1 55 2374 5730" });
+  assert.deepEqual([d.nombre, d.moto, d.telefono], ["Jorge Muñoz", "Moto 280Z", "5523745730"]);
+});

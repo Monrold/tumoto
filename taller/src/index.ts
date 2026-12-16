@@ -8,7 +8,7 @@ import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rut
 import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
 import { mandarWhatsApp, vistaCliente } from "./rutas/compartir.ts";
 import { apiLlave, apiNotificaciones, apiPrueba, apiQuitar, apiSuscribir, archivoPwa, revisarAtrasos } from "./rutas/avisos.ts";
-import { avisoCitas, callbackGoogle, conectarGoogle, desconectarGoogle, elegirCalendario, paginaCitas, paginaGoogle, sincronizarAhora } from "./rutas/google.ts";
+import { avisoCitas, recorrerCita, callbackGoogle, conectarGoogle, desconectarGoogle, elegirCalendario, paginaCitas, paginaGoogle, sincronizarAhora } from "./rutas/google.ts";
 import { sincronizarDrive } from "./drive.ts";
 import { paginaPrivacidad } from "./rutas/privacidad.ts";
 import { actualizarServicio, apiEstado, crearServicio, detalleServicio, nuevoServicio, tablero } from "./rutas/servicios.ts";
@@ -40,6 +40,7 @@ const rutas: [string, string, Handler][] = [
   ["GET", "/bitacora", bitacora],
   ["GET", "/cuenta", cuenta],
   ["GET", "/citas", paginaCitas],
+  ["POST", "/citas/recorrer", recorrerCita],
   ["GET", "/google", paginaGoogle],
   ["GET", "/google/conectar", conectarGoogle],
   ["GET", "/google/callback", callbackGoogle],
