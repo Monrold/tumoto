@@ -2,6 +2,7 @@ import { fecha } from "../html.ts";
 import type { Env } from "../types.ts";
 import { hojaDeServicio } from "../pdf.ts";
 import { sincronizarDrive } from "../drive.ts";
+import { papeleraDrive } from "../google.ts";
 import { lista, refacciones } from "../formato.ts";
 import { conMensaje, formulario, noEncontrado, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
 import { nombreMoto } from "./clientes.ts";
@@ -126,12 +127,13 @@ export async function servirArchivo(env: Env, req: Request, key: string, tipo: s
 }
 
 export async function borrarFoto(c: Ctx): Promise<Response> {
-  const f = await c.env.DB.prepare("SELECT f.id, f.r2_key, f.usuario_id, f.servicio_id, f.etapa, s.cliente_id FROM fotos f JOIN servicios s ON s.id = f.servicio_id WHERE f.id = ?")
-    .bind(Number(c.params.id)).first<{ id: number; r2_key: string; usuario_id: number; servicio_id: number; etapa: string; cliente_id: number }>();
+  const f = await c.env.DB.prepare("SELECT f.id, f.r2_key, f.drive_file_id, f.usuario_id, f.servicio_id, f.etapa, s.cliente_id FROM fotos f JOIN servicios s ON s.id = f.servicio_id WHERE f.id = ?")
+    .bind(Number(c.params.id)).first<{ id: number; r2_key: string; drive_file_id: string | null; usuario_id: number; servicio_id: number; etapa: string; cliente_id: number }>();
   if (!f) return noEncontrado();
   if (c.usuario.rol !== "admin" && c.usuario.id !== f.usuario_id) return prohibido();
   await c.env.ARCHIVOS.delete(f.r2_key);
   await c.env.DB.prepare("DELETE FROM fotos WHERE id = ?").bind(f.id).run();
+  if (f.drive_file_id) c.espera(papeleraDrive(c.env, f.drive_file_id));
   await registrar(c.env, c.usuario, "borró una foto o video", { servicio_id: f.servicio_id, cliente_id: f.cliente_id });
   return redirigir(`/servicios/${f.servicio_id}#fotos-${f.etapa === "recepcion" ? "recepcion" : "servicio"}`);
 }
@@ -198,6 +200,14 @@ export async function generarHoja(c: Ctx): Promise<Response> {
   await c.env.ARCHIVOS.put(key, pdf, { httpMetadata: { contentType: "application/pdf" } });
   const r = await c.env.DB.prepare("INSERT INTO documentos (servicio_id, usuario_id, tipo, nombre, r2_key) VALUES (?, ?, 'hoja_servicio', ?, ?)")
     .bind(id, c.usuario.id, nombre, key).run();
+  // Solo queda la hoja más reciente: las anteriores se borran de la app y se mandan a la papelera de Drive.
+  const { results: viejas } = await c.env.DB.prepare("SELECT id, r2_key, drive_file_id FROM documentos WHERE servicio_id = ? AND tipo = 'hoja_servicio' AND id <> ?")
+    .bind(id, r.meta.last_row_id).all<{ id: number; r2_key: string; drive_file_id: string | null }>();
+  for (const v of viejas) {
+    await c.env.ARCHIVOS.delete(v.r2_key);
+    await c.env.DB.prepare("DELETE FROM documentos WHERE id = ?").bind(v.id).run();
+    if (v.drive_file_id) c.espera(papeleraDrive(c.env, v.drive_file_id));
+  }
   await registrar(c.env, c.usuario, "generó la hoja de servicio (PDF)", { servicio_id: id, cliente_id: s.cliente_id });
   c.espera(sincronizarDrive(c.env));
   return redirigir(`/documentos/${r.meta.last_row_id}`);
