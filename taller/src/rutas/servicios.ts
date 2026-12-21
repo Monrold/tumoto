@@ -1,4 +1,5 @@
-import { citasAtrasadas, citasDelDia, datosDeCita, type Cita, type DatosCita } from "./google.ts";
+import { citasAtrasadas, citasDelDia, datosDeCita, mensajeRecontacto, pendientesRecontacto, type Cita, type DatosCita, type Recontacto } from "./google.ts";
+import { numeroWhatsApp } from "./compartir.ts";
 import { eventoPorId, leerConfig, papeleraDrive } from "../google.ts";
 import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
@@ -65,12 +66,38 @@ export async function tablero(c: Ctx): Promise<Response> {
           <div class="acciones" style="margin:8px 0 0;gap:6px">
             <a class="btn" style="padding:4px 10px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(x.evento.id)}">Recibir moto</a>
             <a class="btn sec" style="padding:4px 10px;font-size:13px" href="/citas">Recorrer</a>
-            <form method="post" action="/citas/descartar" style="margin:0" onsubmit="return confirm('¿Quitar esta cita de Por recibir? Úsalo si el cliente no llegó.')">
+            <form method="post" action="/citas/descartar" style="margin:0" onsubmit="return confirm('¿El cliente no llegó? La cita pasa a Recontacto.')">
               <input type="hidden" name="evento" value="${x.evento.id}"><input type="hidden" name="titulo" value="${x.titulo}">
               <button class="sec" style="padding:4px 10px;font-size:13px">No llegó</button>
             </form>
           </div>
         </div>`)}
+      </div>
+    </section>`
+    : "";
+
+  // Columna "Recontacto": citas que no llegaron, para volver a escribirles.
+  const recontacto: Recontacto[] = await pendientesRecontacto(c.env).catch(() => []);
+  const columnaRecontacto = recontacto.length || porRecibir
+    ? html`<section class="col col-recontacto" aria-label="Recontacto (no llegaron)">
+      <h3><span>📞 Recontacto</span><span class="suave">${recontacto.length}</span></h3>
+      <div class="lista">
+        ${recontacto.length === 0 ? html`<div class="vacia">Nadie pendiente de recontactar</div>` : ""}
+        ${recontacto.map((r) => {
+          const tel = numeroWhatsApp(r.telefono);
+          return html`<div class="tarjeta cita">
+          <div class="t1">${r.titulo ?? r.nombre ?? "Cita"}</div>
+          <div class="t3"><span class="suave">No llegó${r.dia ? ` el ${fechaLocal(r.dia, false)}` : ""}${r.telefono ? ` · ${r.telefono}` : ""}</span></div>
+          <div class="acciones" style="margin:8px 0 0;gap:6px">
+            ${tel ? html`<a class="btn" style="padding:4px 10px;font-size:13px" target="_blank" rel="noopener" href="https://wa.me/${tel}?text=${encodeURIComponent(mensajeRecontacto(r))}">💬 WhatsApp</a>` : ""}
+            <a class="btn sec" style="padding:4px 10px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(r.evento_id)}">Recibir moto</a>
+            <form method="post" action="/citas/recontacto/listo" style="margin:0">
+              <input type="hidden" name="evento" value="${r.evento_id}"><input type="hidden" name="titulo" value="${r.titulo ?? ""}">
+              <button class="sec" style="padding:4px 10px;font-size:13px" title="Ya se le contactó o ya reagendó">✓ Listo</button>
+            </form>
+          </div>
+        </div>`;
+        })}
       </div>
     </section>`
     : "";
@@ -109,7 +136,7 @@ export async function tablero(c: Ctx): Promise<Response> {
       </div>
       ${aviso(c.url.searchParams.get("ok"), true)}
       <div id="error-tablero"></div>
-      <div class="tablero">${columnaCitas}${columnas}</div>
+      <div class="tablero">${columnaCitas}${columnaRecontacto}${columnas}</div>
       <script>${raw(JS_TABLERO)}</script>`,
   });
 }
@@ -335,6 +362,7 @@ export async function crearServicio(c: Ctx): Promise<Response> {
       f.cita_id && /^[A-Za-z0-9_-]{1,200}$/.test(f.cita_id) ? f.cita_id : null)
     .run();
   const id = Number(r.meta.last_row_id);
+  if (f.cita_id) await c.env.DB.prepare("UPDATE citas_descartadas SET resuelta = 1 WHERE evento_id = ?").bind(f.cita_id).run();
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
   c.espera(avisarMotoNueva(c, id, mecanicoId));
   c.espera(sincronizarDrive(c.env, 0));
@@ -351,8 +379,15 @@ export async function crearServicio(c: Ctx): Promise<Response> {
  */
 function botonArchivos(id: string) {
   return html`<div class="subir-archivos">
+      <input id="${id}-camara" class="camara" type="file" accept="image/*" capture="environment">
       <input id="${id}" name="fotos" type="file" accept="image/*,video/*" multiple>
-      <label for="${id}" class="btn">📷 Agregar fotos o videos</label>
+      <details class="menu-archivos">
+        <summary class="btn">📷 Agregar fotos o videos</summary>
+        <div class="menu">
+          <label for="${id}-camara">📸 Tomar foto</label>
+          <label for="${id}">📎 Adjuntar archivos</label>
+        </div>
+      </details>
       <span class="suave elegidos">Ningún archivo agregado</span>
     </div>
     <div class="tomadas" aria-live="polite"></div>`;
@@ -602,9 +637,10 @@ const JS_ARCHIVOS = `
   }
   Array.prototype.forEach.call(document.querySelectorAll('.subir-archivos'), function(caja){
     var form = caja.closest('form');
-    caja.querySelector('input[name=fotos]').addEventListener('change', function(){
+    var menu = caja.querySelector('details');
+    Array.prototype.forEach.call(caja.querySelectorAll('input[type=file]'), function(el){ el.addEventListener('change', function(){
       var inp = this, files = Array.prototype.slice.call(inp.files);
-      inp.value = '';
+      inp.value = ''; if (menu) menu.open = false;
       files.forEach(function(file){
         var cap = miniatura(form, file);
         form._total = (form._total || 0) + 1;
@@ -612,7 +648,7 @@ const JS_ARCHIVOS = `
         else { cola(form).push(file); cap.textContent = 'Lista'; }
       });
       contar(form);
-    });
+    }); });
   });
   function todos(form){ return cola(form).slice(); }
 
