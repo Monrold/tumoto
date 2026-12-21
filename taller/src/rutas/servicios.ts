@@ -176,7 +176,7 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     <h2>Estado de la moto</h2>
     ${camposEstado()}
     <label style="margin-bottom:6px">Fotos y videos de cómo llega la moto</label>
-    ${botonArchivos("fotos-recepcion", false)}
+    ${botonArchivos("fotos-recepcion")}
     <p class="suave" style="font-size:13px;margin:4px 0 0">Puedes elegir varios. Videos de hasta 1 minuto aprox. (95 MB).</p>
     <details class="grupo"><summary style="cursor:pointer"><strong>Cobro desglosado: refacciones y mano de obra</strong> <span class="suave">(opcional: si ya se sabe desde ahora; el importe se puede llenar después)</span></summary>
       ${camposRefacciones([])}
@@ -345,13 +345,19 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   return ir(conMensaje(`/servicios/${id}`, "Moto recibida. Ya aparece en el tablero."), id);
 }
 
-/** Botón "Subir fotos o videos" en lugar del "Choose files" del navegador. */
-function botonArchivos(id: string, requerido: boolean) {
+/**
+ * Botones "Tomar foto" (abre la cámara; se pueden tomar varias seguidas) y "Subir archivos"
+ * (fotos o videos de la galería) en lugar del "Choose files" del navegador.
+ */
+function botonArchivos(id: string) {
   return html`<div class="subir-archivos">
-      <input id="${id}" name="fotos" type="file" accept="image/*,video/*" multiple ${requerido ? "required" : ""}>
-      <label for="${id}" class="btn sec">📷 Subir fotos o videos</label>
+      <input id="${id}-camara" class="camara" type="file" accept="image/*" capture="environment">
+      <label for="${id}-camara" class="btn">📷 Tomar foto</label>
+      <input id="${id}" name="fotos" type="file" accept="image/*,video/*" multiple>
+      <label for="${id}" class="btn sec">📎 Subir archivos</label>
       <span class="suave elegidos">Ningún archivo elegido</span>
-    </div>`;
+    </div>
+    <div class="tomadas" aria-live="polite"></div>`;
 }
 
 type Archivo = { id: number; nota: string | null; tipo: string; creado: string; usuario_id: number; quien: string | null; etapa: Etapa };
@@ -363,10 +369,10 @@ function seccionArchivos(servicio: number, etapa: Etapa, titulo: string, ayuda: 
         <form method="post" action="/servicios/${servicio}/fotos" enctype="multipart/form-data" class="form-archivos" data-volver="/servicios/${servicio}" data-ancla="${id}">
           <input type="hidden" name="etapa" value="${etapa}">
           <p class="suave" style="margin:0 0 10px">${ayuda}</p>
-          ${botonArchivos(`archivos-${etapa}`, true)}
+          ${botonArchivos(`archivos-${etapa}`)}
           <label for="nota-${etapa}">Nota (opcional)</label>
           <input id="nota-${etapa}" name="nota" placeholder="${etapa === "recepcion" ? "Golpe en el tanque, rayón en la salpicadera…" : "Cambio de aceite, pieza nueva instalada…"}">
-          <div class="acciones"><button type="submit">Guardar</button><span class="suave" role="status"></span></div>
+          <div class="acciones"><button type="submit">Guardar y ver en la galería</button><span class="suave" role="status"></span></div>
         </form>
         <div class="galeria">
           ${lista.length === 0 ? html`<p class="suave">Aún no hay fotos ni videos.</p>` : ""}
@@ -567,32 +573,73 @@ const JS_ARCHIVOS = `
     location.assign(u.toString());
   }
 
-  // Texto del botón de archivos
-  Array.prototype.forEach.call(document.querySelectorAll('.subir-archivos input[type=file]'), function(inp){
-    inp.addEventListener('change', function(){
-      var n = inp.files.length, t = inp.parentNode.querySelector('.elegidos');
-      t.textContent = n ? n + (n === 1 ? ' archivo elegido' : ' archivos elegidos') : 'Ningún archivo elegido';
+  // Fotos tomadas con la cámara en cada formulario (se juntan aquí; el input se vacía para tomar otra).
+  function cola(form){ return form._cola || (form._cola = []); }
+  function contar(form){
+    var t = form.querySelector('.elegidos'), inp = form.querySelector('input[name=fotos]');
+    var n = (inp ? inp.files.length : 0), m = cola(form).length, partes = [];
+    if (m) partes.push(m + (m === 1 ? ' foto tomada' : ' fotos tomadas'));
+    if (n) partes.push(n + (n === 1 ? ' archivo elegido' : ' archivos elegidos'));
+    t.textContent = partes.length ? partes.join(' · ') : 'Ningún archivo elegido';
+  }
+  function miniatura(form, file){
+    var fig = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
+    img.src = URL.createObjectURL(file); img.alt = 'Foto tomada';
+    fig.appendChild(img); fig.appendChild(cap);
+    form.querySelector('.tomadas').appendChild(fig);
+    return cap;
+  }
+  // En el detalle, cada foto se sube en cuanto se toma, una tras otra, sin salir de la página.
+  function subirAlMomento(form, file, cap){
+    form._fila = (form._fila || Promise.resolve()).then(function(){
+      cap.textContent = 'Subiendo…';
+      return reducir(file).then(function(b){
+        var fd = new FormData(); fd.append('fotos', b, nombre(file, b));
+        fd.append('nota', form.querySelector('[name=nota]').value || ''); fd.append('etapa', form.querySelector('[name=etapa]').value);
+        return fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
+      }).then(function(r){ return r.ok ? r.json() : { ok: false }; })
+        .then(function(d){ if (!d.ok) throw new Error(); cap.textContent = '✓ Subida'; form._subidas = (form._subidas || 0) + 1; },
+              function(){ cap.textContent = '⚠️ No se subió'; cola(form).push(file); });
+    });
+    return form._fila;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.subir-archivos'), function(caja){
+    var form = caja.closest('form');
+    caja.querySelector('input[name=fotos]').addEventListener('change', function(){ contar(form); });
+    caja.querySelector('input.camara').addEventListener('change', function(){
+      var inp = this, file = inp.files[0];
+      inp.value = '';
+      if (!file) return;
+      var cap = miniatura(form, file);
+      if (form.classList.contains('form-archivos')) { cap.textContent = 'En fila…'; subirAlMomento(form, file, cap); }
+      else { cola(form).push(file); cap.textContent = 'Lista'; contar(form); }
     });
   });
+  function todos(form){
+    var inp = form.querySelector('input[name=fotos]');
+    return cola(form).concat(Array.prototype.slice.call(inp ? inp.files : []));
+  }
 
   // Galerías del detalle (cómo llegó / servicio realizado)
   Array.prototype.forEach.call(document.querySelectorAll('form.form-archivos'), function(galeria){
     galeria.addEventListener('submit', function(e){
-      var files = Array.prototype.slice.call(galeria.querySelector('input[type=file]').files);
-      if (!files.length) return;
       e.preventDefault();
       var btn = galeria.querySelector('button[type=submit]'), estado = galeria.querySelector('[role=status]');
       btn.disabled = true;
-      subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, galeria.querySelector('[name=etapa]').value, estado)
-        .then(function(f){ aviso(galeria.dataset.volver, f, (files.length - f) + ' archivo(s) guardado(s).', galeria.dataset.ancla); });
+      // Primero termina de subir las fotos tomadas; luego lo elegido de la galería (y las que fallaron).
+      (galeria._fila || Promise.resolve()).then(function(){
+        var files = todos(galeria), antes = galeria._subidas || 0;
+        if (!files.length && !antes) { btn.disabled = false; estado.textContent = 'Toma una foto o elige archivos primero.'; return; }
+        return subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, galeria.querySelector('[name=etapa]').value, estado)
+          .then(function(f){ aviso(galeria.dataset.volver, f, (antes + files.length - f) + ' archivo(s) guardado(s).', galeria.dataset.ancla); });
+      });
     });
   });
 
   // Recibir moto: primero se crea el servicio y luego se suben fotos y videos
   var recibir = document.getElementById('form-recibir');
   if (recibir) recibir.addEventListener('submit', function(e){
-    var input = recibir.querySelector('input[type=file]');
-    var files = Array.prototype.slice.call(input.files);
+    var files = todos(recibir);
     if (!files.length) return; // sin archivos, se envía normal
     e.preventDefault();
     var btn = recibir.querySelector('button[type=submit]'), estado = recibir.querySelector('[role=status]');
