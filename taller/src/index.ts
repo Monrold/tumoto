@@ -6,7 +6,7 @@ import { cuenta, login, logout, paginaLogin, setup } from "./rutas/sesion.ts";
 import { metricas } from "./rutas/metricas.ts";
 import { bitacora, crearMecanico, editarMecanico, listaMecanicos } from "./rutas/mecanicos.ts";
 import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rutas/clientes.ts";
-import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
+import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, guardarFirma, subirFotos, verFirma, verDocumento, verFoto } from "./rutas/detalle.ts";
 import { mandarWhatsApp, vistaCliente } from "./rutas/compartir.ts";
 import { apiLlave, apiNotificaciones, apiPrueba, apiQuitar, apiSuscribir, archivoPwa, revisarAtrasos } from "./rutas/avisos.ts";
 import { avisoCitas, descartarCita, recontactoListo, recorrerCita, callbackGoogle, conectarGoogle, desconectarGoogle, elegirCalendario, paginaCitas, paginaGoogle, sincronizarAhora } from "./rutas/google.ts";
@@ -29,6 +29,9 @@ const rutas: [string, string, Handler][] = [
   ["GET", "/fotos/:id", verFoto],
   ["POST", "/fotos/:id/borrar", borrarFoto],
   ["POST", "/servicios/:id/hoja", generarHoja],
+  ["POST", "/servicios/:id/firma", guardarFirma],
+  ["GET", "/servicios/:id/firma/cliente", (c) => verFirma(c, "cliente")],
+  ["GET", "/servicios/:id/firma/encargado", (c) => verFirma(c, "encargado")],
   ["POST", "/servicios/:id/whatsapp", mandarWhatsApp],
   ["GET", "/documentos/:id", verDocumento],
   ["GET", "/clientes", listaClientes],

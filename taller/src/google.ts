@@ -190,6 +190,19 @@ export async function subirArchivo(env: Env, nombre: string, padre: string, tipo
   return ((await r.json()) as { id: string }).id;
 }
 
+/** Mueve un archivo o carpeta que creó la app a otra carpeta (y opcionalmente le cambia el nombre). */
+export async function moverDrive(env: Env, id: string, nuevoPadre: string, nombre?: string): Promise<void> {
+  const actual = await api<{ parents?: string[] }>(env, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=parents`);
+  const quitar = (actual.parents ?? []).filter((p) => p !== nuevoPadre).join(",");
+  const q = new URLSearchParams({ addParents: nuevoPadre, fields: "id" });
+  if (quitar) q.set("removeParents", quitar);
+  await api(env, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?${q}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(nombre ? { name: nombre } : {}),
+  });
+}
+
 /** Manda a la papelera de Drive un archivo que creó la app (se puede recuperar 30 días). */
 export async function papeleraDrive(env: Env, id: string): Promise<void> {
   await api(env, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id`, {

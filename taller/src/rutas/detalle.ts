@@ -139,15 +139,25 @@ export async function borrarFoto(c: Ctx): Promise<Response> {
 }
 
 export async function generarHoja(c: Ctx): Promise<Response> {
-  const id = Number(c.params.id);
+  const f = await formulario(c.req);
+  const docId = await crearHoja(c, Number(c.params.id), f.fotos === "1");
+  if (!docId) return noEncontrado();
+  return redirigir(`/documentos/${docId}`);
+}
+
+/** Genera la hoja de servicio con lo guardado (y las firmas, si ya hay) y deja solo la más reciente. */
+async function crearHoja(c: Ctx, id: number, conFotos: boolean): Promise<number | null> {
   const s = await c.env.DB.prepare(
     `SELECT s.*, cl.nombre AS cliente, cl.telefono, cl.telefono2, cl.email, cl.direccion, m.marca, m.modelo, m.anio, m.placas, m.color, m.niv, u.nombre AS mecanico
      FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id
      LEFT JOIN usuarios u ON u.id = s.mecanico_id WHERE s.id = ?`,
   ).bind(id).first<Record<string, string | null> & { id: number; cliente_id: number }>();
-  if (!s) return noEncontrado();
-  const f = await formulario(c.req);
-  const conFotos = f.fotos === "1";
+  if (!s) return null;
+  const firma = async (key: string | null) => {
+    const o = key ? await c.env.ARCHIVOS.get(key) : null;
+    return o ? await o.arrayBuffer() : null;
+  };
+  const [firmaCliente, firmaEncargado] = await Promise.all([firma(s.firma_cliente), firma(s.firma_encargado)]);
   const [obs, fotos] = await Promise.all([
     c.env.DB.prepare("SELECT o.texto, o.creado, u.nombre AS quien FROM observaciones o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.servicio_id = ? ORDER BY o.id")
       .bind(id).all<{ texto: string; creado: string; quien: string | null }>(),
@@ -191,6 +201,7 @@ export async function generarHoja(c: Ctx): Promise<Response> {
     },
     observaciones: obs.results.map((o) => ({ fecha: fecha(o.creado), quien: o.quien ?? "-", texto: o.texto })),
     fotos: bytesFotos,
+    firmas: { cliente: firmaCliente, encargado: firmaEncargado },
     generadoPor: c.usuario.nombre,
     generado: fecha(new Date().toISOString()),
   });
@@ -210,7 +221,38 @@ export async function generarHoja(c: Ctx): Promise<Response> {
   }
   await registrar(c.env, c.usuario, "generó la hoja de servicio (PDF)", { servicio_id: id, cliente_id: s.cliente_id });
   c.espera(sincronizarDrive(c.env));
-  return redirigir(`/documentos/${r.meta.last_row_id}`);
+  return Number(r.meta.last_row_id);
+}
+
+const FIRMAS = { cliente: "firma_cliente", encargado: "firma_encargado" } as const;
+
+/** POST /servicios/:id/firma  {tipo: cliente|encargado, imagen: "data:image/png;base64,..."} → guarda la firma y rehace el PDF. */
+export async function guardarFirma(c: Ctx): Promise<Response> {
+  const id = Number(c.params.id);
+  const s = await c.env.DB.prepare("SELECT id, cliente_id, firma_cliente, firma_encargado FROM servicios WHERE id = ?")
+    .bind(id).first<{ id: number; cliente_id: number; firma_cliente: string | null; firma_encargado: string | null }>();
+  if (!s) return noEncontrado();
+  const d = (await c.req.json().catch(() => ({}))) as { tipo?: string; imagen?: string };
+  const tipo = d.tipo === "encargado" ? "encargado" : d.tipo === "cliente" ? "cliente" : null;
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(d.imagen ?? "");
+  if (!tipo || !m || m[1].length > 700_000) return Response.json({ ok: false, error: "Firma no válida." }, { status: 400 });
+  const bytes = Uint8Array.from(atob(m[1]), (ch) => ch.charCodeAt(0));
+  const key = `servicios/${id}/firma-${tipo}-${crypto.randomUUID()}.png`;
+  await c.env.ARCHIVOS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+  const columna = FIRMAS[tipo];
+  await c.env.DB.prepare(`UPDATE servicios SET ${columna} = ? WHERE id = ?`).bind(key, id).run();
+  const anterior = tipo === "cliente" ? s.firma_cliente : s.firma_encargado;
+  if (anterior) await c.env.ARCHIVOS.delete(anterior);
+  await registrar(c.env, c.usuario, `firmó la hoja de servicio (${tipo === "cliente" ? "cliente" : "encargado"})`, { servicio_id: id, cliente_id: s.cliente_id });
+  const doc = await crearHoja(c, id, true);
+  return Response.json({ ok: true, documento: doc });
+}
+
+/** GET /servicios/:id/firma/cliente|encargado → la imagen de la firma. */
+export async function verFirma(c: Ctx, tipo: keyof typeof FIRMAS): Promise<Response> {
+  const s = await c.env.DB.prepare(`SELECT ${FIRMAS[tipo]} AS r2_key FROM servicios WHERE id = ?`).bind(Number(c.params.id)).first<{ r2_key: string | null }>();
+  if (!s?.r2_key) return noEncontrado();
+  return servirArchivo(c.env, c.req, s.r2_key, "image/png");
 }
 
 export async function verDocumento(c: Ctx): Promise<Response> {

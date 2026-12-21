@@ -425,6 +425,7 @@ interface ServicioDetalle {
   id: number; cliente_id: number; moto_id: number; motivo: string; estado: Estado; mecanico_id: number | null; km: string | null;
   presupuesto: string | null; fecha_promesa: string | null; creado: string;
   trabajo_realizado: string | null; refacciones: string | null; total: string | null;
+  firma_cliente: string | null; firma_encargado: string | null;
   tipo: string | null; funcionamiento: string | null; gasolina: string | null; estetica: string | null; refacciones_json: string | null;
   repuve_estatus: string | null; repuve_fecha: string | null; repuve_folio: string | null; niv: string | null; actualizado: string; entregado: string | null;
   entrada: string | null; hora_promesa: string | null; salida: string | null;
@@ -487,6 +488,16 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
               <button type="submit">Generar hoja de servicio</button>
             </form>
             <p class="suave" style="font-size:13px">Sale con el formato oficial del taller usando lo que está guardado. Guarda los cambios antes de generarla.</p>
+            <div class="firmas">
+              ${(["cliente", "encargado"] as const).map((t) => {
+                const tiene = t === "cliente" ? s.firma_cliente : s.firma_encargado;
+                return html`<div class="firma-item">
+                  <div class="suave" style="font-size:13px">Firma del ${t}</div>
+                  ${tiene ? html`<img src="/servicios/${s.id}/firma/${t}?v=${encodeURIComponent(String(tiene).slice(-12))}" alt="Firma del ${t}">` : html`<div class="sin-firma">Sin firmar</div>`}
+                  <button type="button" class="sec" data-firmar="${t}">✍️ ${tiene ? "Volver a firmar" : t === "cliente" ? "Firma el cliente" : "Firma el encargado"}</button>
+                </div>`;
+              })}
+            </div>
             ${docs.results.map((d) => html`<p style="margin:6px 0"><a href="/documentos/${d.id}" target="_blank">${d.nombre}</a>
               <span class="suave" style="font-size:13px">· ${d.quien ?? "—"}, ${fecha(d.creado)} · <a href="/documentos/${d.id}?descargar=1">Descargar</a></span></p>`)}
           </div>
@@ -547,6 +558,19 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
           : html`El cliente no tiene teléfono guardado: WhatsApp te dejará elegir el chat. Puedes agregarlo en su expediente.`}</span>
       </div>
       <script>${raw(JS_ARCHIVOS)}</script>
+      <div class="pad-firma" id="pad-firma" hidden>
+        <div class="pad-caja">
+          <p class="pad-titulo"></p>
+          <canvas></canvas>
+          <p class="suave" style="font-size:13px;margin:6px 0 10px">Firma con el dedo dentro del recuadro blanco. En el celular puedes girarlo para tener más espacio.</p>
+          <div class="acciones" style="margin:0">
+            <button type="button" class="sec" data-pad="borrar">Borrar</button>
+            <button type="button" class="sec" data-pad="cancelar">Cancelar</button>
+            <button type="button" data-pad="guardar">Guardar firma</button>
+          </div>
+        </div>
+      </div>
+      <script>${raw(JS_FIRMA.replace("__ID__", String(s.id)))}</script>
       ${s.estado === "recibida" && c.usuario.rol === "admin" ? html`<div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <form method="post" action="/servicios/${s.id}/eliminar" style="margin:0" onsubmit="return confirm('¿Eliminar el servicio #${s.id}? Se borran también sus fotos, videos y hoja. No se puede deshacer.')">
           <button type="submit" class="peligro">🗑️ Eliminar servicio</button></form>
@@ -566,6 +590,55 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
  * de uno en uno, para no topar con el límite de 100 MB por envío de Cloudflare.
  * Sirve para el formulario de recibir moto y para la galería del detalle.
  */
+/** Recuadro para firmar con el dedo (celular o iPad). Guarda un PNG recortado y la app rehace la hoja. */
+const JS_FIRMA = `
+(function(){
+  var ID = __ID__, pad = document.getElementById('pad-firma'); if (!pad) return;
+  var lienzo = pad.querySelector('canvas'), ctx = lienzo.getContext('2d'), tipo = null, trazos = 0, dibujando = false;
+  var minX, minY, maxX, maxY, ultimo = null, escala = 1;
+  function preparar(){
+    escala = window.devicePixelRatio || 1;
+    var w = Math.min(window.innerWidth - 40, 900), h = Math.max(180, Math.min(window.innerHeight - 220, 380));
+    lienzo.style.width = w + 'px'; lienzo.style.height = h + 'px';
+    lienzo.width = Math.round(w * escala); lienzo.height = Math.round(h * escala);
+    ctx.setTransform(escala, 0, 0, escala, 0, 0);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0d2e8c'; ctx.lineWidth = 2.6;
+    trazos = 0; minX = minY = Infinity; maxX = maxY = -Infinity;
+  }
+  function punto(e){ var r = lienzo.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function marca(p){ minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
+  lienzo.addEventListener('pointerdown', function(e){ e.preventDefault(); lienzo.setPointerCapture(e.pointerId); dibujando = true; ultimo = punto(e); marca(ultimo);
+    ctx.beginPath(); ctx.arc(ultimo.x, ultimo.y, 1.2, 0, Math.PI * 2); ctx.fillStyle = '#0d2e8c'; ctx.fill(); trazos++; });
+  lienzo.addEventListener('pointermove', function(e){ if (!dibujando) return; e.preventDefault(); var p = punto(e);
+    ctx.beginPath(); ctx.moveTo(ultimo.x, ultimo.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ultimo = p; marca(p); });
+  ['pointerup','pointercancel','pointerleave'].forEach(function(ev){ lienzo.addEventListener(ev, function(){ dibujando = false; }); });
+  function abrir(t){ tipo = t; pad.querySelector('.pad-titulo').textContent = t === 'cliente' ? 'Firma del cliente' : 'Firma del encargado';
+    pad.hidden = false; document.body.style.overflow = 'hidden'; preparar(); }
+  function cerrar(){ pad.hidden = true; document.body.style.overflow = ''; }
+  document.querySelectorAll('[data-firmar]').forEach(function(b){ b.addEventListener('click', function(){ abrir(b.getAttribute('data-firmar')); }); });
+  pad.querySelector('[data-pad=borrar]').addEventListener('click', preparar);
+  pad.querySelector('[data-pad=cancelar]').addEventListener('click', cerrar);
+  window.addEventListener('resize', function(){ if (!pad.hidden && !trazos) preparar(); });
+  pad.querySelector('[data-pad=guardar]').addEventListener('click', function(){
+    var btn = this;
+    if (!trazos || maxX - minX < 15) { alert('Primero firma dentro del recuadro.'); return; }
+    // Recorta la firma a lo dibujado (con un margen) para que llene bien el recuadro del PDF.
+    var m = 6, x = Math.max(0, minX - m), y = Math.max(0, minY - m), w = Math.min(lienzo.width / escala, maxX + m) - x, h = Math.min(lienzo.height / escala, maxY + m) - y;
+    var sal = document.createElement('canvas'), k = Math.min(1, 900 / w);
+    sal.width = Math.round(w * k * 1.5); sal.height = Math.round(h * k * 1.5);
+    sal.getContext('2d').drawImage(lienzo, x * escala, y * escala, w * escala, h * escala, 0, 0, sal.width, sal.height);
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    fetch('/servicios/' + ID + '/firma', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: tipo, imagen: sal.toDataURL('image/png') }) })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if (!d.ok) throw new Error(d.error || 'error');
+        location.href = '/servicios/' + ID + '?ok=' + encodeURIComponent('Firma guardada. La hoja de servicio ya sale firmada.') + '&t=' + Date.now() + '#hoja';
+      })
+      .catch(function(){ btn.disabled = false; btn.textContent = 'Guardar firma'; alert('No se pudo guardar la firma. Revisa la conexión e inténtalo otra vez.'); });
+  });
+})();
+`;
+
 const JS_ARCHIVOS = `
 (function(){
   if (!window.fetch || !window.FormData) return;
@@ -814,7 +887,7 @@ export async function eliminarServicio(c: Ctx): Promise<Response> {
   if (!s) return noEncontrado();
   if (s.estado !== "recibida") return redirigir(conMensaje(`/servicios/${id}`, "Solo se puede eliminar mientras está en Recibida.", "err"));
   const { results: archivos } = await c.env.DB.prepare(
-    "SELECT r2_key FROM fotos WHERE servicio_id = ?1 UNION ALL SELECT r2_key FROM documentos WHERE servicio_id = ?1",
+    "SELECT r2_key FROM fotos WHERE servicio_id = ?1 UNION ALL SELECT r2_key FROM documentos WHERE servicio_id = ?1 UNION ALL SELECT firma_cliente FROM servicios WHERE id = ?1 AND firma_cliente IS NOT NULL UNION ALL SELECT firma_encargado FROM servicios WHERE id = ?1 AND firma_encargado IS NOT NULL",
   ).bind(id).all<{ r2_key: string }>();
   if (archivos.length) await c.env.ARCHIVOS.delete(archivos.map((a) => a.r2_key));
   await c.env.DB.batch([

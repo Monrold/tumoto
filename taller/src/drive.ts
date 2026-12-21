@@ -1,9 +1,9 @@
-import { crearCarpeta, leerConfig, guardarConfig, subirArchivo, tokenGoogle } from "./google.ts";
+import { crearCarpeta, leerConfig, guardarConfig, moverDrive, subirArchivo, tokenGoogle } from "./google.ts";
 import type { Env } from "./types.ts";
 
 /**
  * Copia a Google Drive lo que todavía no está ahí:
- *   Tu Moto Taller · Clientes / <Cliente · teléfono> / <Servicio #N · moto · fecha> / fotos, videos y PDFs
+ *   Tu Moto Taller · Clientes / <2026-12 · Diciembre> / <Cliente · moto · #N> / fotos, videos y PDFs
  * Se llama después de cada cambio y también por el cron (para reintentar lo que falle).
  * Va por partes (pocos archivos por vuelta) para no pasar los límites de Cloudflare.
  */
@@ -33,14 +33,8 @@ async function sincronizar(env: Env, maxArchivos: number, res: { carpetas: numbe
     res.carpetas++;
   }
 
-  // Carpeta de cada cliente nuevo.
-  const { results: clientes } = await env.DB.prepare("SELECT id, nombre, telefono FROM clientes WHERE drive_folder_id IS NULL ORDER BY id LIMIT 10")
-    .all<{ id: number; nombre: string; telefono: string | null }>();
-  for (const cl of clientes) {
-    const id = await crearCarpeta(env, [cl.nombre, cl.telefono].filter(Boolean).join(" · "), raiz);
-    await env.DB.prepare("UPDATE clientes SET drive_folder_id = ? WHERE id = ?").bind(id, cl.id).run();
-    res.carpetas++;
-  }
+  // Reacomodo: las carpetas de servicio que estaban dentro de la carpeta de cada cliente pasan a su carpeta del mes.
+  await reacomodarPorMes(env, raiz, res);
 
   // Archivos pendientes (fotos/videos y PDFs).
   const { results: pendientes } = await env.DB.prepare(
@@ -70,16 +64,83 @@ async function sincronizar(env: Env, maxArchivos: number, res: { carpetas: numbe
   return res;
 }
 
+const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+
+type ServicioDrive = { id: number; drive_folder_id: string | null; entrada: string | null; creado: string; cliente: string; marca: string | null; modelo: string | null };
+
+const SQL_SERVICIO = `SELECT s.id, s.drive_folder_id, s.entrada, s.creado, cl.nombre AS cliente, m.marca, m.modelo
+  FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id`;
+
+/** "2026-12 · Diciembre": el número va primero para que Drive las ordene solas. */
+async function carpetaMes(env: Env, raiz: string, fecha: string, res: { carpetas: number }): Promise<string> {
+  const mes = fecha.slice(0, 7);
+  const clave = `drive_mes_${mes}`;
+  const guardada = await leerConfig<string>(env, clave);
+  if (guardada) return guardada;
+  const id = await crearCarpeta(env, `${mes} · ${MESES[Number(mes.slice(5, 7)) - 1] ?? ""}`, raiz);
+  await guardarConfig(env, clave, id);
+  res.carpetas++;
+  return id;
+}
+
+/** Nombre de la carpeta del servicio: empieza con el cliente para que dentro del mes queden por nombre. */
+export function nombreCarpetaServicio(s: Pick<ServicioDrive, "id" | "cliente" | "marca" | "modelo">): string {
+  const moto = [s.marca, s.modelo].filter(Boolean).join(" ");
+  return [s.cliente.trim() || "Sin nombre", moto, `#${s.id}`].filter(Boolean).join(" · ").replace(/[\\/]/g, "-");
+}
+
 async function carpetaServicio(env: Env, servicioId: number): Promise<string | null> {
-  const s = await env.DB.prepare(
-    `SELECT s.id, s.drive_folder_id, s.entrada, s.creado, cl.id AS cliente_id, cl.drive_folder_id AS carpeta_cliente, m.marca, m.modelo
-     FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id JOIN motos m ON m.id = s.moto_id WHERE s.id = ?`,
-  ).bind(servicioId).first<{ id: number; drive_folder_id: string | null; entrada: string | null; creado: string; cliente_id: number; carpeta_cliente: string | null; marca: string | null; modelo: string | null }>();
+  const s = await env.DB.prepare(`${SQL_SERVICIO} WHERE s.id = ?`).bind(servicioId).first<ServicioDrive>();
   if (!s) return null;
   if (s.drive_folder_id) return s.drive_folder_id;
-  if (!s.carpeta_cliente) return null; // se crea en la siguiente vuelta
-  const fecha = (s.entrada ?? s.creado).slice(0, 10);
-  const id = await crearCarpeta(env, `Servicio #${s.id} · ${[s.marca, s.modelo].filter(Boolean).join(" ") || "moto"} · ${fecha}`, s.carpeta_cliente);
-  await env.DB.prepare("UPDATE servicios SET drive_folder_id = ? WHERE id = ?").bind(id, s.id).run();
+  const raiz = await leerConfig<string>(env, "drive_raiz");
+  if (!raiz) return null;
+  const mes = await carpetaMes(env, raiz, s.entrada ?? s.creado, { carpetas: 0 });
+  const id = await crearCarpeta(env, nombreCarpetaServicio(s), mes);
+  await env.DB.prepare("UPDATE servicios SET drive_folder_id = ?, drive_por_mes = 1 WHERE id = ?").bind(id, s.id).run();
   return id;
+}
+
+/**
+ * Pasa poco a poco las carpetas viejas (Cliente / Servicio) a la estructura por mes.
+ * Las carpetas de cliente que quedan vacías se juntan en "Carpetas anteriores por cliente" (no se borran).
+ */
+async function reacomodarPorMes(env: Env, raiz: string, res: { carpetas: number }) {
+  const { results } = await env.DB.prepare(`${SQL_SERVICIO} WHERE s.drive_folder_id IS NOT NULL AND s.drive_por_mes = 0 ORDER BY s.id LIMIT 8`).all<ServicioDrive>();
+  for (const s of results) {
+    try {
+      const mes = await carpetaMes(env, raiz, s.entrada ?? s.creado, res);
+      await moverDrive(env, s.drive_folder_id!, mes, nombreCarpetaServicio(s));
+      await env.DB.prepare("UPDATE servicios SET drive_por_mes = 1 WHERE id = ?").bind(s.id).run();
+    } catch (e) {
+      console.error("Drive reacomodo:", e);
+      // Si la carpeta ya no existe en Drive, se crea una nueva en la siguiente vuelta y se vuelven a subir sus archivos.
+      if (String(e).includes("404")) {
+        await env.DB.batch([
+          env.DB.prepare("UPDATE servicios SET drive_folder_id = NULL, drive_por_mes = 1 WHERE id = ?").bind(s.id),
+          env.DB.prepare("UPDATE fotos SET drive_file_id = NULL WHERE servicio_id = ?").bind(s.id),
+          env.DB.prepare("UPDATE documentos SET drive_file_id = NULL WHERE servicio_id = ?").bind(s.id),
+        ]);
+      }
+    }
+  }
+  if (results.length) return;
+  // Ya no quedan servicios por mover: las carpetas de cliente viejas se juntan en una sola carpeta.
+  const { results: viejas } = await env.DB.prepare("SELECT id, drive_folder_id FROM clientes WHERE drive_folder_id IS NOT NULL LIMIT 20")
+    .all<{ id: number; drive_folder_id: string }>();
+  if (!viejas.length) return;
+  let archivo = await leerConfig<string>(env, "drive_anteriores");
+  if (!archivo) {
+    archivo = await crearCarpeta(env, "Carpetas anteriores por cliente (ya vacías)", raiz);
+    await guardarConfig(env, "drive_anteriores", archivo);
+    res.carpetas++;
+  }
+  for (const cl of viejas) {
+    try {
+      await moverDrive(env, cl.drive_folder_id, archivo);
+    } catch (e) {
+      console.error("Drive carpeta cliente:", e);
+    }
+    await env.DB.prepare("UPDATE clientes SET drive_folder_id = NULL WHERE id = ?").bind(cl.id).run();
+  }
 }
