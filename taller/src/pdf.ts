@@ -25,6 +25,7 @@ export interface DatosHoja {
   repuve: { estatus: string | null; placas: string | null; niv: string | null; fecha: string | null; folio: string | null };
   observaciones: { fecha: string; quien: string; texto: string }[];
   fotos: { bytes: ArrayBuffer; tipo: string }[];
+  firmas?: { cliente: ArrayBuffer | null; encargado: ArrayBuffer | null };
   generadoPor: string;
   generado: string;
 }
@@ -109,6 +110,11 @@ const P = {
     niv: { x: 362, y: 606, ancho: 193 },
     fecha: { x: 434, y: 628.5, ancho: 121 },
     folio: { x: 418, y: 648.5, ancho: 137 },
+  },
+  // Recuadros grises de firma (x, abajo del recuadro, ancho, alto máximo de la firma).
+  firmas: {
+    cliente: { x: 408, abajo: 710.5, ancho: 150, alto: 24 },
+    encargado: { x: 428, abajo: 728, ancho: 130, alto: 17 },
   },
 };
 
@@ -202,6 +208,21 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   escribir(d.repuve.niv, P.repuve.niv.x, P.repuve.niv.y, P.repuve.niv.ancho);
   escribir(d.repuve.fecha, P.repuve.fecha.x, P.repuve.fecha.y, P.repuve.fecha.ancho);
   escribir(d.repuve.folio, P.repuve.folio.x, P.repuve.folio.y, P.repuve.folio.ancho);
+
+  // Firmas hechas con el dedo en la app
+  for (const quien of ["cliente", "encargado"] as const) {
+    const bytes = d.firmas?.[quien];
+    if (!bytes) continue;
+    try {
+      const img = await pdf.embedPng(bytes);
+      const caja = P.firmas[quien];
+      const escala = Math.min(caja.ancho / img.width, caja.alto / img.height);
+      const w = img.width * escala, h = img.height * escala;
+      hoja.drawImage(img, { x: caja.x + (caja.ancho - w) / 2, y: ALTO - caja.abajo + 1, width: w, height: h });
+    } catch {
+      /* firma dañada: se omite */
+    }
+  }
 
   // Página de continuación: observaciones, lo que no cupo y fotos
   const imagenes: PDFImage[] = [];

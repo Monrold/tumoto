@@ -55,7 +55,7 @@ export async function paginaGoogle(c: Ctx): Promise<Response> {
       </div>
       <div class="panel" style="max-width:640px">
         <h2 style="margin-top:0">📁 Google Drive</h2>
-        <p>${raiz ? html`Carpeta: <a href="${urlCarpeta(raiz)}" target="_blank" rel="noopener">Tu Moto Taller · Clientes</a>. ` : "La carpeta se crea en la primera sincronización. "}Cada cliente tiene su carpeta y cada servicio una subcarpeta con fotos, videos y hojas de servicio.</p>
+        <p>${raiz ? html`Carpeta: <a href="${urlCarpeta(raiz)}" target="_blank" rel="noopener">Tu Moto Taller · Clientes</a>. ` : "La carpeta se crea en la primera sincronización. "}Hay una carpeta por mes y, dentro, una carpeta por servicio con el nombre del cliente (fotos, videos y hojas de servicio).</p>
         <p class="suave">Archivos pendientes de copiar: ${pend?.n ?? 0}. Se copian solos cada 15 minutos.</p>
         <form method="post" action="/google/sincronizar" class="acciones"><button class="sec">Sincronizar ahora</button></form>
       </div>` : ""}`,

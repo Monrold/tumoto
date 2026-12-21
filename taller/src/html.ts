@@ -141,6 +141,16 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .subir-archivos input[type=file]:focus-visible+label{outline:2px solid var(--acento2);outline-offset:2px}
 .subir-archivos label{margin:0;cursor:pointer;font-size:15px}
 .menu-archivos{position:relative}
+.firmas{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.firma-item{background:var(--panel2);border:1px solid var(--borde);border-radius:9px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.firma-item img{background:#fff;border-radius:6px;width:100%;height:64px;object-fit:contain}
+.sin-firma{height:64px;border:1px dashed var(--borde);border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--suave);font-size:13px}
+.firma-item button{padding:6px 10px;font-size:14px}
+.pad-firma{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:12px}
+.pad-firma[hidden]{display:none}
+.pad-caja{background:var(--panel);border:1px solid var(--borde);border-radius:12px;padding:14px}
+.pad-titulo{margin:0 0 8px;font-weight:700;font-size:18px}
+.pad-firma canvas{display:block;background:#fff;border-radius:8px;touch-action:none}
 .menu-archivos summary{list-style:none}
 .menu-archivos summary::-webkit-details-marker{display:none}
 .menu-archivos .menu{position:absolute;z-index:20;top:calc(100% + 6px);left:0;min-width:210px;background:var(--panel2);border:1px solid var(--borde);border-radius:9px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
