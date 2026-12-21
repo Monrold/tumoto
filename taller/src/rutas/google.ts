@@ -1,6 +1,6 @@
 import { ahoraLocal, aviso, fechaLocal, horaLocal, html, pagina } from "../html.ts";
 import { sincronizarDrive } from "../drive.ts";
-import { calendarios, canjearCodigo, eventosDelDia, googleConfigurado, guardarConfig, leerConfig, moverEvento, puedeEditarCitas, urlAutorizacion, urlCarpeta, type ConexionGoogle, type Evento } from "../google.ts";
+import { calendarios, canjearCodigo, eventoPorId, eventosDelDia, googleConfigurado, guardarConfig, leerConfig, moverEvento, puedeEditarCitas, urlAutorizacion, urlCarpeta, type ConexionGoogle, type Evento } from "../google.ts";
 import { destinatarios, notificar } from "../push.ts";
 import type { Env } from "../types.ts";
 import { conMensaje, formulario, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
@@ -129,8 +129,9 @@ export async function citasDelDia(env: Env, dia: string): Promise<Cita[]> {
     `SELECT s.id, s.cita_id, cl.nombre AS cliente, cl.telefono, cl.telefono2 FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id
      WHERE substr(coalesce(s.entrada, ''), 1, 10) = ? OR s.cita_id IN (${marcas})`,
   ).bind(dia, ...ids).all<ServicioDia>();
-  const { results: descartadas } = await env.DB.prepare(`SELECT evento_id FROM citas_descartadas WHERE evento_id IN (${marcas})`)
-    .bind(...ids).all<{ evento_id: string }>();
+  // Una cita que no llegó se oculta solo ese día (si se recorre a otro día, vuelve a aparecer).
+  const { results: descartadas } = await env.DB.prepare(`SELECT evento_id FROM citas_descartadas WHERE evento_id IN (${marcas}) AND (dia IS NULL OR dia = ?)`)
+    .bind(...ids, dia).all<{ evento_id: string }>();
   const fuera = new Set(descartadas.map((d) => d.evento_id));
   return emparejar(eventos.filter((e) => !fuera.has(e.id)), servicios);
 }
@@ -266,6 +267,7 @@ export async function recorrerCita(c: Ctx): Promise<Response> {
   }
   try {
     const e = await moverEvento(c.env, f.evento, f.dia, f.hora ?? "");
+    await c.env.DB.prepare("UPDATE citas_descartadas SET resuelta = 1 WHERE evento_id = ?").bind(f.evento).run();
     await registrar(c.env, c.usuario, `recorrió la cita "${e.summary ?? ""}" al ${fechaLocal(f.dia, false)}${f.hora ? ` ${horaLocal(f.hora)}` : ""}`);
     return redirigir(conMensaje(volver, `Cita movida al ${fechaLocal(f.dia, false)}${f.hora ? `, ${horaLocal(f.hora)}` : ""}.`));
   } catch (e) {
@@ -274,13 +276,70 @@ export async function recorrerCita(c: Ctx): Promise<Response> {
   }
 }
 
-/** POST /citas/descartar: el cliente no llegó; la cita sale de "Por recibir" y ya no se avisa. */
+/** POST /citas/descartar: el cliente no llegó; la cita sale de "Por recibir" y pasa a "Recontacto". */
 export async function descartarCita(c: Ctx): Promise<Response> {
   const f = await formulario(c.req);
   if (!f.evento || !/^[A-Za-z0-9_-]{1,200}$/.test(f.evento)) return redirigir(conMensaje("/", "No se encontró la cita.", "err"));
-  await c.env.DB.prepare("INSERT OR IGNORE INTO citas_descartadas (evento_id, usuario_id) VALUES (?, ?)").bind(f.evento, c.usuario.id).run();
-  await registrar(c.env, c.usuario, `quitó de "Por recibir" la cita "${(f.titulo ?? "").slice(0, 120)}" (no llegó)`);
-  return redirigir(conMensaje("/", "Cita quitada de Por recibir."));
+  let d: DatosCita = { nombre: "", telefono: "", moto: "", motivo: "" };
+  let dia = ahoraLocal().slice(0, 10);
+  try {
+    const e = await eventoPorId(c.env, f.evento);
+    d = datosDeCita(e);
+    dia = (e.start.dateTime ?? e.start.date ?? dia).slice(0, 10);
+  } catch {
+    /* sin Google: se guarda solo el título */
+  }
+  const titulo = (f.titulo ?? "").slice(0, 200);
+  await c.env.DB.prepare(
+    `INSERT INTO citas_descartadas (evento_id, usuario_id, titulo, dia, nombre, telefono, moto, resuelta) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+     ON CONFLICT(evento_id) DO UPDATE SET resuelta = 0`,
+  ).bind(f.evento, c.usuario.id, titulo, dia, d.nombre || null, d.telefono || null, d.moto || null).run();
+  await registrar(c.env, c.usuario, `pasó a Recontacto la cita "${titulo.slice(0, 120)}" (no llegó)`);
+  return redirigir(conMensaje("/", "La cita pasó a Recontacto."));
+}
+
+/** POST /citas/recontacto/listo: ya se le contactó (o reagendó); sale de "Recontacto". */
+export async function recontactoListo(c: Ctx): Promise<Response> {
+  const f = await formulario(c.req);
+  const r = await c.env.DB.prepare("UPDATE citas_descartadas SET resuelta = 1 WHERE evento_id = ?").bind(f.evento ?? "").run();
+  if (r.meta.changes) await registrar(c.env, c.usuario, `quitó de Recontacto la cita "${(f.titulo ?? "").slice(0, 120)}"`);
+  return redirigir(conMensaje("/", "Listo, salió de Recontacto."));
+}
+
+export type Recontacto = { evento_id: string; titulo: string | null; dia: string | null; nombre: string | null; telefono: string | null; moto: string | null };
+
+/** Citas que no llegaron y siguen pendientes de recontactar. */
+export async function pendientesRecontacto(env: Env): Promise<Recontacto[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT evento_id, titulo, dia, nombre, telefono, moto FROM citas_descartadas WHERE resuelta = 0 ORDER BY coalesce(dia, creado) DESC LIMIT 100",
+  ).all<Recontacto>();
+  // Las que se marcaron antes de existir esta etapa no guardaron datos: se completan desde Calendar.
+  for (const r of results.filter((x) => !x.titulo).slice(0, 5)) {
+    try {
+      const e = await eventoPorId(env, r.evento_id);
+      const d = datosDeCita(e);
+      r.titulo = e.summary ?? null;
+      r.dia = (e.start.dateTime ?? e.start.date ?? "").slice(0, 10) || null;
+      r.nombre = d.nombre || null;
+      r.telefono = d.telefono || null;
+      r.moto = d.moto || null;
+      await env.DB.prepare("UPDATE citas_descartadas SET titulo = ?, dia = ?, nombre = ?, telefono = ?, moto = ? WHERE evento_id = ?")
+        .bind(r.titulo, r.dia, r.nombre, r.telefono, r.moto, r.evento_id).run();
+    } catch {
+      /* sin Google o la cita ya no existe */
+    }
+  }
+  return results;
+}
+
+/** Mensaje de recontacto con el tono de la casa (tuteo, cercano, pregunta por el día). */
+export function mensajeRecontacto(r: Pick<Recontacto, "nombre" | "moto">): string {
+  const nombre = (r.nombre ?? "").split(/\s+/)[0];
+  return [
+    `¡Qué onda${nombre ? `, ${nombre}` : ""}! 🏍️ Te esperábamos en Tu Moto Custom${r.moto ? ` con tu ${r.moto}` : ""}.`,
+    "¿Qué día te acomoda más para traerla? Con cita te queda el mismo día y te mandamos fotos y videos del proceso.",
+    "Aquí seguimos a tus órdenes, amigo :)",
+  ].join("\n");
 }
 
 /** Suma minutos a una hora "HH:MM". */

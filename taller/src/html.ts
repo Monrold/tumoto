@@ -134,12 +134,18 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tarjeta .tarde{color:var(--err);font-weight:600}
 .tarjeta.arrastrando{opacity:.4}
 .tarjeta.cita{cursor:default;border-style:dashed}
-.col-citas h3{color:var(--acento)}
+.col-citas h3,.col-recontacto h3{color:var(--acento)}
 .tarjeta select{margin-top:8px;padding:5px;font-size:13px}
 .subir-archivos{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .subir-archivos input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 .subir-archivos input[type=file]:focus-visible+label{outline:2px solid var(--acento2);outline-offset:2px}
 .subir-archivos label{margin:0;cursor:pointer;font-size:15px}
+.menu-archivos{position:relative}
+.menu-archivos summary{list-style:none}
+.menu-archivos summary::-webkit-details-marker{display:none}
+.menu-archivos .menu{position:absolute;z-index:20;top:calc(100% + 6px);left:0;min-width:210px;background:var(--panel2);border:1px solid var(--borde);border-radius:9px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.menu-archivos .menu label{display:block;padding:11px 12px;border-radius:6px;color:var(--txt)}
+.menu-archivos .menu label:hover{background:var(--panel)}
 .subir-archivos label.sec{color:var(--txt)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .kpi{background:var(--panel);border:1px solid var(--borde);border-radius:10px;padding:12px 14px}
