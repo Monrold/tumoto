@@ -3,6 +3,7 @@ import { LOGO_SVG } from "./logo.ts";
 import { usuarioDeSesion } from "./auth.ts";
 import { noEncontrado, redirigir, type Ctx } from "./util.ts";
 import { cuenta, login, logout, paginaLogin, setup } from "./rutas/sesion.ts";
+import { metricas } from "./rutas/metricas.ts";
 import { bitacora, crearMecanico, editarMecanico, listaMecanicos } from "./rutas/mecanicos.ts";
 import { actualizarCliente, agregarMoto, expediente, listaClientes } from "./rutas/clientes.ts";
 import { agregarObservacion, borrarFoto, borrarObservacion, generarHoja, subirFotos, verDocumento, verFoto } from "./rutas/detalle.ts";
@@ -39,6 +40,7 @@ const rutas: [string, string, Handler][] = [
   ["GET", "/mecanicos/:id", editarMecanico],
   ["POST", "/mecanicos/:id", editarMecanico],
   ["GET", "/bitacora", bitacora],
+  ["GET", "/metricas", metricas],
   ["GET", "/cuenta", cuenta],
   ["GET", "/citas", paginaCitas],
   ["POST", "/citas/recorrer", recorrerCita],

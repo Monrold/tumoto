@@ -141,6 +141,12 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .subir-archivos input[type=file]:focus-visible+label{outline:2px solid var(--acento2);outline-offset:2px}
 .subir-archivos label{margin:0;cursor:pointer;font-size:15px}
 .subir-archivos label.sec{color:var(--txt)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.kpi{background:var(--panel);border:1px solid var(--borde);border-radius:10px;padding:12px 14px}
+.kpi-v{font-size:24px;font-weight:700;color:var(--acento)}
+.barra{position:relative;display:flex;align-items:center;gap:8px;min-width:140px}
+.barra span{display:block;height:12px;background:var(--acento);border-radius:3px;min-width:2px}
+.barra b{font-weight:600}
 .tomadas{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px}
 .tomadas:empty{display:none}
 .tomadas figure{margin:0}
@@ -191,7 +197,7 @@ export function pagina(opts: { titulo: string; usuario?: Usuario | null; activo?
           ${link("/", "Tablero", "tablero")}
           ${link("/citas", "Citas", "citas")}
           ${link("/clientes", "Clientes", "clientes")}
-          ${u.rol === "admin" ? [link("/mecanicos", "Mecánicos", "mecanicos"), link("/bitacora", "Bitácora", "bitacora"), link("/google", "Google", "google")] : ""}
+          ${u.rol === "admin" ? [link("/mecanicos", "Mecánicos", "mecanicos"), link("/bitacora", "Bitácora", "bitacora"), link("/google", "Google", "google"), link("/metricas", "Métricas", "metricas")] : ""}
         </nav>
         <div class="yo">
           <a href="/cuenta">${u.nombre}</a>
