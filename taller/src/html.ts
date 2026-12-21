@@ -144,7 +144,8 @@ th{color:var(--suave);font-weight:500;font-size:13px}
 .tomadas{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px}
 .tomadas:empty{display:none}
 .tomadas figure{margin:0}
-.tomadas img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;border:1px solid var(--borde);display:block}
+.tomadas img,.tomadas .video-min{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;border:1px solid var(--borde);display:block}
+.tomadas .video-min{display:flex;align-items:center;justify-content:center;font-size:28px;background:#000}
 .tomadas figcaption{font-size:12px;color:var(--suave);margin-top:2px}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:16px}
 .galeria figure{margin:0}

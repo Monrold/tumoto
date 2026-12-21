@@ -346,16 +346,14 @@ export async function crearServicio(c: Ctx): Promise<Response> {
 }
 
 /**
- * Botones "Tomar foto" (abre la cámara; se pueden tomar varias seguidas) y "Subir archivos"
- * (fotos o videos de la galería) en lugar del "Choose files" del navegador.
+ * Un solo botón: el celular ofrece tomar foto/video con la cámara o elegir de la galería.
+ * Se puede tocar las veces que sea; cada foto se va agregando (y en el detalle se sube al momento).
  */
 function botonArchivos(id: string) {
   return html`<div class="subir-archivos">
-      <input id="${id}-camara" class="camara" type="file" accept="image/*" capture="environment">
-      <label for="${id}-camara" class="btn">📷 Tomar foto</label>
       <input id="${id}" name="fotos" type="file" accept="image/*,video/*" multiple>
-      <label for="${id}" class="btn sec">📎 Subir archivos</label>
-      <span class="suave elegidos">Ningún archivo elegido</span>
+      <label for="${id}" class="btn">📷 Agregar fotos o videos</label>
+      <span class="suave elegidos">Ningún archivo agregado</span>
     </div>
     <div class="tomadas" aria-live="polite"></div>`;
 }
@@ -372,7 +370,7 @@ function seccionArchivos(servicio: number, etapa: Etapa, titulo: string, ayuda: 
           ${botonArchivos(`archivos-${etapa}`)}
           <label for="nota-${etapa}">Nota (opcional)</label>
           <input id="nota-${etapa}" name="nota" placeholder="${etapa === "recepcion" ? "Golpe en el tanque, rayón en la salpicadera…" : "Cambio de aceite, pieza nueva instalada…"}">
-          <div class="acciones"><button type="submit">Guardar y ver en la galería</button><span class="suave" role="status"></span></div>
+          <div class="acciones"><button type="submit" class="sec">Guardar y ver en la galería</button><span class="suave" role="status"></span></div>
         </form>
         <div class="galeria">
           ${lista.length === 0 ? html`<p class="suave">Aún no hay fotos ni videos.</p>` : ""}
@@ -573,52 +571,50 @@ const JS_ARCHIVOS = `
     location.assign(u.toString());
   }
 
-  // Fotos tomadas con la cámara en cada formulario (se juntan aquí; el input se vacía para tomar otra).
+  // Archivos agregados en cada formulario (se juntan aquí; el input se vacía para poder agregar más).
   function cola(form){ return form._cola || (form._cola = []); }
   function contar(form){
-    var t = form.querySelector('.elegidos'), inp = form.querySelector('input[name=fotos]');
-    var n = (inp ? inp.files.length : 0), m = cola(form).length, partes = [];
-    if (m) partes.push(m + (m === 1 ? ' foto tomada' : ' fotos tomadas'));
-    if (n) partes.push(n + (n === 1 ? ' archivo elegido' : ' archivos elegidos'));
-    t.textContent = partes.length ? partes.join(' · ') : 'Ningún archivo elegido';
+    var t = form.querySelector('.elegidos'), n = (form._total || 0);
+    t.textContent = n ? n + (n === 1 ? ' archivo agregado' : ' archivos agregados') + ' · toca otra vez para agregar más' : 'Ningún archivo agregado';
   }
   function miniatura(form, file){
-    var fig = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
-    img.src = URL.createObjectURL(file); img.alt = 'Foto tomada';
-    fig.appendChild(img); fig.appendChild(cap);
+    var fig = document.createElement('figure'), cap = document.createElement('figcaption'), el;
+    if (file.type.indexOf('video/') === 0) { el = document.createElement('div'); el.className = 'video-min'; el.textContent = '🎥'; }
+    else { el = document.createElement('img'); el.src = URL.createObjectURL(file); el.alt = 'Foto agregada'; }
+    fig.appendChild(el); fig.appendChild(cap);
     form.querySelector('.tomadas').appendChild(fig);
     return cap;
   }
-  // En el detalle, cada foto se sube en cuanto se toma, una tras otra, sin salir de la página.
+  // En el detalle, cada archivo se sube en cuanto se agrega, uno tras otro, sin salir de la página.
   function subirAlMomento(form, file, cap){
     form._fila = (form._fila || Promise.resolve()).then(function(){
+      if (file.type.indexOf('video/') === 0 && file.size > MAX_VIDEO) throw new Error('grande');
       cap.textContent = 'Subiendo…';
       return reducir(file).then(function(b){
         var fd = new FormData(); fd.append('fotos', b, nombre(file, b));
         fd.append('nota', form.querySelector('[name=nota]').value || ''); fd.append('etapa', form.querySelector('[name=etapa]').value);
         return fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } });
       }).then(function(r){ return r.ok ? r.json() : { ok: false }; })
-        .then(function(d){ if (!d.ok) throw new Error(); cap.textContent = '✓ Subida'; form._subidas = (form._subidas || 0) + 1; },
-              function(){ cap.textContent = '⚠️ No se subió'; cola(form).push(file); });
-    });
+        .then(function(d){ if (!d.ok) throw new Error(); });
+    }).then(function(){ cap.textContent = '✓ Subido'; form._subidas = (form._subidas || 0) + 1; },
+            function(e){ cap.textContent = e && e.message === 'grande' ? '⚠️ Video muy pesado' : '⚠️ No se subió'; if (!(e && e.message === 'grande')) cola(form).push(file); });
     return form._fila;
   }
   Array.prototype.forEach.call(document.querySelectorAll('.subir-archivos'), function(caja){
     var form = caja.closest('form');
-    caja.querySelector('input[name=fotos]').addEventListener('change', function(){ contar(form); });
-    caja.querySelector('input.camara').addEventListener('change', function(){
-      var inp = this, file = inp.files[0];
+    caja.querySelector('input[name=fotos]').addEventListener('change', function(){
+      var inp = this, files = Array.prototype.slice.call(inp.files);
       inp.value = '';
-      if (!file) return;
-      var cap = miniatura(form, file);
-      if (form.classList.contains('form-archivos')) { cap.textContent = 'En fila…'; subirAlMomento(form, file, cap); }
-      else { cola(form).push(file); cap.textContent = 'Lista'; contar(form); }
+      files.forEach(function(file){
+        var cap = miniatura(form, file);
+        form._total = (form._total || 0) + 1;
+        if (form.classList.contains('form-archivos')) { cap.textContent = 'En fila…'; subirAlMomento(form, file, cap); }
+        else { cola(form).push(file); cap.textContent = 'Lista'; }
+      });
+      contar(form);
     });
   });
-  function todos(form){
-    var inp = form.querySelector('input[name=fotos]');
-    return cola(form).concat(Array.prototype.slice.call(inp ? inp.files : []));
-  }
+  function todos(form){ return cola(form).slice(); }
 
   // Galerías del detalle (cómo llegó / servicio realizado)
   Array.prototype.forEach.call(document.querySelectorAll('form.form-archivos'), function(galeria){
@@ -629,7 +625,7 @@ const JS_ARCHIVOS = `
       // Primero termina de subir las fotos tomadas; luego lo elegido de la galería (y las que fallaron).
       (galeria._fila || Promise.resolve()).then(function(){
         var files = todos(galeria), antes = galeria._subidas || 0;
-        if (!files.length && !antes) { btn.disabled = false; estado.textContent = 'Toma una foto o elige archivos primero.'; return; }
+        if (!files.length && !antes) { btn.disabled = false; estado.textContent = 'Agrega una foto o video primero.'; return; }
         return subirTodos(galeria.action, files, galeria.querySelector('[name=nota]').value, galeria.querySelector('[name=etapa]').value, estado)
           .then(function(f){ aviso(galeria.dataset.volver, f, (antes + files.length - f) + ' archivo(s) guardado(s).', galeria.dataset.ancla); });
       });
