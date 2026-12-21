@@ -114,31 +114,38 @@ export async function sincronizarAhora(c: Ctx): Promise<Response> {
 
 // ---------- Citas del Calendar contra motos que entran ----------
 
-const normalizar = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const normalizar = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** Para comparar nombres: sin acentos y con z = s (González / Gonzales). */
+const comoSuena = (t: string) => normalizar(t).replace(/z/g, "s");
 
 export interface Cita { evento: Evento; hora: string; titulo: string; servicio: { id: number; cliente: string } | null }
 
 /** Compara las citas del día con los servicios que entraron ese día (por teléfono o por nombre). */
 export async function citasDelDia(env: Env, dia: string): Promise<Cita[]> {
   const eventos = await eventosDelDia(env, dia);
+  const ids = eventos.map((e) => e.id);
+  const marcas = ids.map(() => "?").join(",") || "''";
   const { results: servicios } = await env.DB.prepare(
-    `SELECT s.id, cl.nombre AS cliente, cl.telefono, cl.telefono2 FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id
-     WHERE substr(coalesce(s.entrada, ''), 1, 10) = ?`,
-  ).bind(dia).all<{ id: number; cliente: string; telefono: string | null; telefono2: string | null }>();
-  return emparejar(eventos, servicios);
+    `SELECT s.id, s.cita_id, cl.nombre AS cliente, cl.telefono, cl.telefono2 FROM servicios s JOIN clientes cl ON cl.id = s.cliente_id
+     WHERE substr(coalesce(s.entrada, ''), 1, 10) = ? OR s.cita_id IN (${marcas})`,
+  ).bind(dia, ...ids).all<ServicioDia>();
+  const { results: descartadas } = await env.DB.prepare(`SELECT evento_id FROM citas_descartadas WHERE evento_id IN (${marcas})`)
+    .bind(...ids).all<{ evento_id: string }>();
+  const fuera = new Set(descartadas.map((d) => d.evento_id));
+  return emparejar(eventos.filter((e) => !fuera.has(e.id)), servicios);
 }
 
-type ServicioDia = { id: number; cliente: string; telefono: string | null; telefono2: string | null };
+type ServicioDia = { id: number; cita_id?: string | null; cliente: string; telefono: string | null; telefono2: string | null };
 
 /** Empareja cada cita con una moto que entró ese día: por teléfono (10 dígitos) o por nombre y apellido. */
 export function emparejar(eventos: Evento[], servicios: ServicioDia[]): Cita[] {
   return eventos.map((e) => {
-    const texto = normalizar([e.summary, e.description, e.location].filter(Boolean).join(" "));
+    const texto = comoSuena([e.summary, e.description, e.location].filter(Boolean).join(" "));
     const digitos = texto.replace(/\D/g, " ");
-    const s = servicios.find((sv) => {
+    const s = servicios.find((sv) => sv.cita_id === e.id) ?? servicios.find((sv) => {
       const tels = [sv.telefono, sv.telefono2].map((t) => (t ?? "").replace(/\D/g, "").slice(-10)).filter((t) => t.length === 10);
       if (tels.some((t) => digitos.replace(/\s/g, "").includes(t))) return true;
-      const partes = normalizar(sv.cliente).split(/\s+/).filter((x) => x.length > 2);
+      const partes = comoSuena(sv.cliente).split(/\s+/).filter((x) => x.length > 2);
       return partes.length > 0 && partes.slice(0, 2).every((x) => new RegExp(`\\b${x}\\b`).test(texto));
     });
     const hora = e.start.dateTime ? e.start.dateTime.slice(11, 16) : "";
@@ -265,6 +272,15 @@ export async function recorrerCita(c: Ctx): Promise<Response> {
     const msg = e instanceof Error ? e.message : String(e);
     return redirigir(conMensaje(volver, /403|insufficient/i.test(msg) ? "Falta el permiso para mover citas: vuelve a conectar Google." : `No se pudo mover: ${msg.slice(0, 160)}`, "err"));
   }
+}
+
+/** POST /citas/descartar: el cliente no llegó; la cita sale de "Por recibir" y ya no se avisa. */
+export async function descartarCita(c: Ctx): Promise<Response> {
+  const f = await formulario(c.req);
+  if (!f.evento || !/^[A-Za-z0-9_-]{1,200}$/.test(f.evento)) return redirigir(conMensaje("/", "No se encontró la cita.", "err"));
+  await c.env.DB.prepare("INSERT OR IGNORE INTO citas_descartadas (evento_id, usuario_id) VALUES (?, ?)").bind(f.evento, c.usuario.id).run();
+  await registrar(c.env, c.usuario, `quitó de "Por recibir" la cita "${(f.titulo ?? "").slice(0, 120)}" (no llegó)`);
+  return redirigir(conMensaje("/", "Cita quitada de Por recibir."));
 }
 
 /** Suma minutos a una hora "HH:MM". */
