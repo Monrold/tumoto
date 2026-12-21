@@ -1,8 +1,8 @@
 import { citasAtrasadas, citasDelDia, datosDeCita, type Cita, type DatosCita } from "./google.ts";
-import { eventoPorId, leerConfig } from "../google.ts";
+import { eventoPorId, leerConfig, papeleraDrive } from "../google.ts";
 import { ahoraLocal, aviso, fecha, fechaLocal, horaLocal, html, pagina, raw } from "../html.ts";
 import { ESTADOS, esEstado, nombreEstado, type Estado } from "../types.ts";
-import { campos, conMensaje, formulario, json, noEncontrado, opc, redirigir, registrar, type Ctx } from "../util.ts";
+import { campos, conMensaje, formulario, json, noEncontrado, opc, prohibido, redirigir, registrar, type Ctx } from "../util.ts";
 import { camposEstado, camposRecepcion, camposRefacciones, camposRepuve, camposTipo, leerRecepcion, leerRefacciones, leerRepuve, refacciones } from "../formato.ts";
 import { destinatarios, notificar } from "../push.ts";
 import { sincronizarDrive } from "../drive.ts";
@@ -65,6 +65,10 @@ export async function tablero(c: Ctx): Promise<Response> {
           <div class="acciones" style="margin:8px 0 0;gap:6px">
             <a class="btn" style="padding:4px 10px;font-size:13px" href="/servicios/nuevo?cita=${encodeURIComponent(x.evento.id)}">Recibir moto</a>
             <a class="btn sec" style="padding:4px 10px;font-size:13px" href="/citas">Recorrer</a>
+            <form method="post" action="/citas/descartar" style="margin:0" onsubmit="return confirm('¿Quitar esta cita de Por recibir? Úsalo si el cliente no llegó.')">
+              <input type="hidden" name="evento" value="${x.evento.id}"><input type="hidden" name="titulo" value="${x.titulo}">
+              <button class="sec" style="padding:4px 10px;font-size:13px">No llegó</button>
+            </form>
           </div>
         </div>`)}
       </div>
@@ -182,6 +186,12 @@ function camposServicio(mecanicos: { id: number; nombre: string }[], yo: number)
     <p class="suave" style="font-size:13px;margin:4px 0 0">El NIV se anota en los datos de la moto.</p>`;
 }
 
+/** Id de la cita del Calendar que viene en ?cita= (si es válido). */
+function citaIdUrl(c: Ctx): string | null {
+  const id = c.url.searchParams.get("cita");
+  return id && /^[A-Za-z0-9_-]{1,200}$/.test(id) ? id : null;
+}
+
 /** Si viene ?cita=<id del Calendar>, saca los datos de la cita para prellenar el formulario. */
 async function datosCitaUrl(c: Ctx): Promise<DatosCita | null> {
   const id = c.url.searchParams.get("cita");
@@ -206,6 +216,8 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
   const mecanicos = await mecanicosActivos(c);
   const err = aviso(c.url.searchParams.get("err"));
   const cita = await datosCitaUrl(c);
+  const citaId = citaIdUrl(c);
+  const campoCita = citaId ? html`<input type="hidden" name="cita_id" value="${citaId}">` : "";
   // Si el teléfono de la cita ya es de un cliente, vamos directo a ese cliente.
   if (cita?.telefono && !clienteId) {
     const { results } = await c.env.DB.prepare("SELECT id, telefono, telefono2 FROM clientes WHERE telefono IS NOT NULL OR telefono2 IS NOT NULL")
@@ -225,7 +237,7 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
       cuerpo: html`<p><a href="/servicios/nuevo">← Elegir otro cliente</a></p>
         <h1>Recibir moto de ${cl.nombre}</h1>${err}${prellenar(cita)}
         <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
-          <input type="hidden" name="cliente_id" value="${cl.id}">
+          <input type="hidden" name="cliente_id" value="${cl.id}">${campoCita}
           <h2 style="margin-top:0">¿Qué moto trae?</h2>
           ${motos.map((m, i) => html`<label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:15px">
             <input type="radio" name="moto_id" value="${m.id}" ${i === 0 ? "checked" : ""} style="width:auto">
@@ -251,16 +263,16 @@ export async function nuevoServicio(c: Ctx): Promise<Response> {
       <div class="panel">
         <h2 style="margin-top:0">¿Ya vino antes?</h2>
         <form method="get" class="acciones" style="margin:0">
-          <input name="q" value="${q}" placeholder="Nombre, teléfono o placas" aria-label="Buscar cliente" style="max-width:340px">
+          ${citaId ? html`<input type="hidden" name="cita" value="${citaId}">` : ""}<input name="q" value="${q}" placeholder="Nombre, teléfono o placas" aria-label="Buscar cliente" style="max-width:340px">
           <button class="sec" type="submit">Buscar cliente</button>
         </form>
         ${q && encontrados.length === 0 ? html`<p class="suave">No encontramos a nadie. Dalo de alta abajo.</p>` : ""}
-        ${encontrados.map((cl) => html`<p style="margin:10px 0 0"><a href="/servicios/nuevo?cliente=${cl.id}"><strong>${cl.nombre}</strong></a>
+        ${encontrados.map((cl) => html`<p style="margin:10px 0 0"><a href="/servicios/nuevo?cliente=${cl.id}${citaId ? `&cita=${encodeURIComponent(citaId)}` : ""}"><strong>${cl.nombre}</strong></a>
           <span class="suave">${cl.telefono ?? ""} ${cl.motos ? `· ${cl.motos}` : ""}</span></p>`)}
       </div>
       <form method="post" action="/servicios" class="panel" enctype="multipart/form-data" id="form-recibir">
         <h2 style="margin-top:0">Cliente nuevo</h2>
-        <input type="hidden" name="moto_id" value="nueva">
+        <input type="hidden" name="moto_id" value="nueva">${campoCita}
         <div class="fila">
           <div><label for="nombre">Nombre</label><input id="nombre" name="nombre" required></div>
           <div><label for="telefono">Teléfono / WhatsApp</label><input id="telefono" name="telefono" type="tel"></div>
@@ -315,11 +327,12 @@ export async function crearServicio(c: Ctx): Promise<Response> {
   const rep = leerRepuve(f);
   const r = await c.env.DB.prepare(
     `INSERT INTO servicios (cliente_id, moto_id, motivo, mecanico_id, km, presupuesto, fecha_promesa, hora_promesa, entrada, creado_por,
-       tipo, funcionamiento, gasolina, estetica, repuve_estatus, repuve_fecha, repuve_folio, refacciones_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tipo, funcionamiento, gasolina, estetica, repuve_estatus, repuve_fecha, repuve_folio, refacciones_json, cita_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(clienteId, motoId, f.motivo, mecanicoId, opc(f.km), opc(f.presupuesto), opc(f.fecha_promesa), opc(f.hora_promesa), opc(f.entrada) ?? ahoraLocal(), c.usuario.id,
-      rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica, rep.repuve_estatus, rep.repuve_fecha, rep.repuve_folio, leerRefacciones(f))
+      rec.tipo, rec.funcionamiento, rec.gasolina, rec.estetica, rep.repuve_estatus, rep.repuve_fecha, rep.repuve_folio, leerRefacciones(f),
+      f.cita_id && /^[A-Za-z0-9_-]{1,200}$/.test(f.cita_id) ? f.cita_id : null)
     .run();
   const id = Number(r.meta.last_row_id);
   await registrar(c.env, c.usuario, "recibió la moto", { servicio_id: id, cliente_id: clienteId, detalle: f.motivo });
@@ -495,6 +508,11 @@ export async function detalleServicio(c: Ctx): Promise<Response> {
           : html`El cliente no tiene teléfono guardado: WhatsApp te dejará elegir el chat. Puedes agregarlo en su expediente.`}</span>
       </div>
       <script>${raw(JS_ARCHIVOS)}</script>
+      ${s.estado === "recibida" && c.usuario.rol === "admin" ? html`<div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <form method="post" action="/servicios/${s.id}/eliminar" style="margin:0" onsubmit="return confirm('¿Eliminar el servicio #${s.id}? Se borran también sus fotos, videos y hoja. No se puede deshacer.')">
+          <button type="submit" class="peligro">🗑️ Eliminar servicio</button></form>
+        <span class="suave" style="font-size:13px">Solo mientras está en "Recibida". Úsalo si se registró por error o el cliente no regresó. El cliente y su moto se quedan en el expediente.</span>
+      </div>` : ""}
 
       <h2>Historial</h2>
       <div class="panel tabla"><table><tbody>
@@ -706,4 +724,27 @@ export async function apiEstado(c: Ctx): Promise<Response> {
   if (!s) return json({ error: "No existe" }, 404);
   if (s.estado !== body.estado) await cambiarEstado(c, id, s.estado, body.estado, s.cliente_id);
   return json({ ok: true });
+}
+
+/** POST /servicios/:id/eliminar — solo admin y solo en "Recibida". Borra fotos/videos/hoja de R2 y manda la carpeta de Drive a la papelera. */
+export async function eliminarServicio(c: Ctx): Promise<Response> {
+  const id = Number(c.params.id);
+  if (c.usuario.rol !== "admin") return prohibido();
+  const s = await c.env.DB.prepare("SELECT id, estado, cliente_id, motivo, drive_folder_id FROM servicios WHERE id = ?")
+    .bind(id).first<{ id: number; estado: string; cliente_id: number; motivo: string; drive_folder_id: string | null }>();
+  if (!s) return noEncontrado();
+  if (s.estado !== "recibida") return redirigir(conMensaje(`/servicios/${id}`, "Solo se puede eliminar mientras está en Recibida.", "err"));
+  const { results: archivos } = await c.env.DB.prepare(
+    "SELECT r2_key FROM fotos WHERE servicio_id = ?1 UNION ALL SELECT r2_key FROM documentos WHERE servicio_id = ?1",
+  ).bind(id).all<{ r2_key: string }>();
+  if (archivos.length) await c.env.ARCHIVOS.delete(archivos.map((a) => a.r2_key));
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM fotos WHERE servicio_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM documentos WHERE servicio_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM observaciones WHERE servicio_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM servicios WHERE id = ?").bind(id),
+  ]);
+  if (s.drive_folder_id) c.espera(papeleraDrive(c.env, s.drive_folder_id).catch(() => undefined));
+  await registrar(c.env, c.usuario, `eliminó el servicio #${id}`, { cliente_id: s.cliente_id, detalle: s.motivo });
+  return redirigir(conMensaje("/", `Servicio #${id} eliminado.`));
 }

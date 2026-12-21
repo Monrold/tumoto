@@ -55,6 +55,13 @@ test("citas del Calendar contra motos que entraron", async () => {
   assert.equal(r[1].servicio, null); // no llegó
   assert.equal(r[2].servicio?.id, 8); // por nombre, sin acentos
   assert.equal(r[2].hora, "09:00");
+  // González en el Calendar, Gonzales en la app; y la cita ligada por id aunque el nombre no se parezca
+  const r2 = emparejar(
+    [ev("Servicio Vento - Raúl González"), ev("Cita - Pancho")],
+    [{ id: 9, cliente: "Raul Gonzales", telefono: null, telefono2: null }, { id: 10, cita_id: "Cita - Pancho", cliente: "Francisco Pérez", telefono: null, telefono2: null }],
+  );
+  assert.equal(r2[0].servicio?.id, 9);
+  assert.equal(r2[1].servicio?.id, 10);
 });
 
 test("importe del renglón = cantidad × precio", async () => {
