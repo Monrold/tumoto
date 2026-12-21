@@ -91,3 +91,10 @@ test("datos de la cita del Calendar", async () => {
   d = datosDeCita({ summary: "Jorge Muñoz", description: "**Vehículo:** Moto 280Z\nTeléfono: +52 1 55 2374 5730" });
   assert.deepEqual([d.nombre, d.moto, d.telefono], ["Jorge Muñoz", "Moto 280Z", "5523745730"]);
 });
+
+test("métricas: lo cobrado sale del Total o de los renglones", async () => {
+  const { cobrado } = await import("../src/rutas/metricas.ts");
+  assert.equal(cobrado("$1,200", null), 1200);
+  assert.equal(cobrado(null, JSON.stringify([{ cant: "2", desc: "Balata", importe: "150" }, { cant: "", desc: "M.O.", importe: "$500", tipo: "mo" }])), 800);
+  assert.equal(cobrado("", null), 0);
+});
