@@ -112,9 +112,10 @@ const P = {
     folio: { x: 418, y: 648.5, ancho: 137 },
   },
   // Recuadros grises de firma (x, abajo del recuadro, ancho, alto máximo de la firma).
+  // Recuadros de firma agrandados hacia arriba (el gris original mide solo 12.6 pt de alto): arriba, abajo, izquierda, derecha.
   firmas: {
-    cliente: { x: 408, abajo: 710.5, ancho: 150, alto: 24 },
-    encargado: { x: 428, abajo: 728, ancho: 130, alto: 17 },
+    cliente: { arriba: 689, abajo: 712, x0: 425.9, x1: 558.7 },
+    encargado: { arriba: 714.5, abajo: 737.5, x0: 425.9, x1: 558.7 },
   },
 };
 
@@ -241,16 +242,21 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   escribir(d.repuve.fecha, P.repuve.fecha.x, P.repuve.fecha.y, P.repuve.fecha.ancho);
   escribir(d.repuve.folio, P.repuve.folio.x, P.repuve.folio.y, P.repuve.folio.ancho);
 
-  // Firmas hechas con el dedo en la app
+  // Firmas hechas con el dedo en la app (recuadro gris más alto para que quepan)
+  const GRIS_RECUADRO = rgb(241 / 255, 239 / 255, 238 / 255);
+  // El gris original del cliente empieza más a la izquierda: se tapa ese pedazo para que ambos recuadros midan lo mismo.
+  hoja.drawRectangle({ x: 404, y: ALTO - 711, width: P.firmas.cliente.x0 - 404, height: 14, color: rgb(1, 1, 1) });
   for (const quien of ["cliente", "encargado"] as const) {
+    const caja = P.firmas[quien];
+    hoja.drawRectangle({ x: caja.x0, y: ALTO - caja.abajo, width: caja.x1 - caja.x0, height: caja.abajo - caja.arriba, color: GRIS_RECUADRO });
     const bytes = d.firmas?.[quien];
     if (!bytes) continue;
     try {
       const img = esJpeg(bytes) ? await pdf.embedJpg(bytes) : await pdf.embedPng(soloLoEsencial(bytes));
-      const caja = P.firmas[quien];
-      const escala = Math.min(caja.ancho / img.width, caja.alto / img.height);
+      const anchoMax = caja.x1 - caja.x0 - 4, altoMax = caja.abajo - caja.arriba - 2;
+      const escala = Math.min(anchoMax / img.width, altoMax / img.height);
       const w = img.width * escala, h = img.height * escala;
-      hoja.drawImage(img, { x: caja.x + (caja.ancho - w) / 2, y: ALTO - caja.abajo + 1, width: w, height: h });
+      hoja.drawImage(img, { x: caja.x0 + (caja.x1 - caja.x0 - w) / 2, y: ALTO - caja.abajo + (caja.abajo - caja.arriba - h) / 2, width: w, height: h });
     } catch (e) {
       console.error("Firma en PDF:", e);
     }

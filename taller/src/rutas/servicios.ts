@@ -623,7 +623,7 @@ const JS_FIRMA = `
     var btn = this;
     if (!trazos || maxX - minX < 15) { alert('Primero firma dentro del recuadro.'); return; }
     // Recorta la firma a lo dibujado (con un margen) para que llene bien el recuadro del PDF.
-    var m = 6, x = Math.max(0, minX - m), y = Math.max(0, minY - m), w = Math.min(lienzo.width / escala, maxX + m) - x, h = Math.min(lienzo.height / escala, maxY + m) - y;
+    var m = 3, x = Math.max(0, minX - m), y = Math.max(0, minY - m), w = Math.min(lienzo.width / escala, maxX + m) - x, h = Math.min(lienzo.height / escala, maxY + m) - y;
     var sal = document.createElement('canvas'), k = Math.min(1, 900 / w);
     sal.width = Math.round(w * k * 1.5); sal.height = Math.round(h * k * 1.5);
     var sc = sal.getContext('2d');
