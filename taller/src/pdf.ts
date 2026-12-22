@@ -118,6 +118,38 @@ const P = {
   },
 };
 
+const esJpeg = (b: ArrayBuffer) => {
+  const u = new Uint8Array(b, 0, Math.min(3, b.byteLength));
+  return u[0] === 0xff && u[1] === 0xd8 && u[2] === 0xff;
+};
+
+/**
+ * Deja en un PNG solo los bloques que hacen falta para dibujarlo (quita perfiles de color y metadatos).
+ * Safari/iPhone guardan el canvas con perfil de color "Display P3", que la librería del PDF no siempre lee.
+ */
+export function soloLoEsencial(b: ArrayBuffer): Uint8Array {
+  const u = new Uint8Array(b);
+  const firmaPng = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (u.length < 8 || firmaPng.some((v, i) => u[i] !== v)) return u;
+  const v = new DataView(b);
+  const partes: Uint8Array[] = [u.subarray(0, 8)];
+  let i = 8;
+  while (i + 12 <= u.length) {
+    const largo = v.getUint32(i);
+    const tipo = String.fromCharCode(u[i + 4], u[i + 5], u[i + 6], u[i + 7]);
+    const fin = i + 12 + largo;
+    if (fin > u.length) break;
+    if (["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(tipo)) partes.push(u.subarray(i, fin));
+    i = fin;
+    if (tipo === "IEND") break;
+  }
+  const total = partes.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of partes) { out.set(p, o); o += p.length; }
+  return out;
+}
+
 export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
   // Import dinámico: la plantilla solo se carga cuando se genera una hoja.
   const { default: plantilla } = await import("./plantilla-hoja-servicio.pdf");
@@ -214,13 +246,13 @@ export async function hojaDeServicio(d: DatosHoja): Promise<Uint8Array> {
     const bytes = d.firmas?.[quien];
     if (!bytes) continue;
     try {
-      const img = await pdf.embedPng(bytes);
+      const img = esJpeg(bytes) ? await pdf.embedJpg(bytes) : await pdf.embedPng(soloLoEsencial(bytes));
       const caja = P.firmas[quien];
       const escala = Math.min(caja.ancho / img.width, caja.alto / img.height);
       const w = img.width * escala, h = img.height * escala;
       hoja.drawImage(img, { x: caja.x + (caja.ancho - w) / 2, y: ALTO - caja.abajo + 1, width: w, height: h });
-    } catch {
-      /* firma dañada: se omite */
+    } catch (e) {
+      console.error("Firma en PDF:", e);
     }
   }
 

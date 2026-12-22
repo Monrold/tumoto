@@ -234,11 +234,12 @@ export async function guardarFirma(c: Ctx): Promise<Response> {
   if (!s) return noEncontrado();
   const d = (await c.req.json().catch(() => ({}))) as { tipo?: string; imagen?: string };
   const tipo = d.tipo === "encargado" ? "encargado" : d.tipo === "cliente" ? "cliente" : null;
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(d.imagen ?? "");
-  if (!tipo || !m || m[1].length > 700_000) return Response.json({ ok: false, error: "Firma no válida." }, { status: 400 });
-  const bytes = Uint8Array.from(atob(m[1]), (ch) => ch.charCodeAt(0));
-  const key = `servicios/${id}/firma-${tipo}-${crypto.randomUUID()}.png`;
-  await c.env.ARCHIVOS.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+  const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(d.imagen ?? "");
+  if (!tipo || !m || m[2].length > 900_000) return Response.json({ ok: false, error: "Firma no válida." }, { status: 400 });
+  const bytes = Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0));
+  const ext = m[1] === "jpeg" ? "jpg" : "png";
+  const key = `servicios/${id}/firma-${tipo}-${crypto.randomUUID()}.${ext}`;
+  await c.env.ARCHIVOS.put(key, bytes, { httpMetadata: { contentType: `image/${m[1]}` } });
   const columna = FIRMAS[tipo];
   await c.env.DB.prepare(`UPDATE servicios SET ${columna} = ? WHERE id = ?`).bind(key, id).run();
   const anterior = tipo === "cliente" ? s.firma_cliente : s.firma_encargado;
@@ -252,7 +253,7 @@ export async function guardarFirma(c: Ctx): Promise<Response> {
 export async function verFirma(c: Ctx, tipo: keyof typeof FIRMAS): Promise<Response> {
   const s = await c.env.DB.prepare(`SELECT ${FIRMAS[tipo]} AS r2_key FROM servicios WHERE id = ?`).bind(Number(c.params.id)).first<{ r2_key: string | null }>();
   if (!s?.r2_key) return noEncontrado();
-  return servirArchivo(c.env, c.req, s.r2_key, "image/png");
+  return servirArchivo(c.env, c.req, s.r2_key, s.r2_key.endsWith(".jpg") ? "image/jpeg" : "image/png");
 }
 
 export async function verDocumento(c: Ctx): Promise<Response> {

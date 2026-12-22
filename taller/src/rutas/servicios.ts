@@ -626,9 +626,12 @@ const JS_FIRMA = `
     var m = 6, x = Math.max(0, minX - m), y = Math.max(0, minY - m), w = Math.min(lienzo.width / escala, maxX + m) - x, h = Math.min(lienzo.height / escala, maxY + m) - y;
     var sal = document.createElement('canvas'), k = Math.min(1, 900 / w);
     sal.width = Math.round(w * k * 1.5); sal.height = Math.round(h * k * 1.5);
-    sal.getContext('2d').drawImage(lienzo, x * escala, y * escala, w * escala, h * escala, 0, 0, sal.width, sal.height);
+    var sc = sal.getContext('2d');
+    // Fondo del mismo gris que el recuadro de firma de la hoja y JPEG: lo aceptan todos los navegadores y el PDF sin conversiones.
+    sc.fillStyle = '#f1efee'; sc.fillRect(0, 0, sal.width, sal.height);
+    sc.drawImage(lienzo, x * escala, y * escala, w * escala, h * escala, 0, 0, sal.width, sal.height);
     btn.disabled = true; btn.textContent = 'Guardando…';
-    fetch('/servicios/' + ID + '/firma', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: tipo, imagen: sal.toDataURL('image/png') }) })
+    fetch('/servicios/' + ID + '/firma', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: tipo, imagen: sal.toDataURL('image/jpeg', 0.92) }) })
       .then(function(r){ return r.json(); })
       .then(function(d){
         if (!d.ok) throw new Error(d.error || 'error');
